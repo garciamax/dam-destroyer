@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { ConvexGeometry } from 'three/addons/geometries/ConvexGeometry.js';
 
 // ---------------------------------------------------------------------------
 // Structural wreckage: how buildings, towers and bridges fail in the flood.
@@ -31,21 +32,73 @@ const DUST = new THREE.Color(0xb3a58f), SPRAY = new THREE.Color(0xf2f7fb);
 
 const densityOf = (m, fallback) => m.userData.density ?? m.material.userData?.density ?? fallback;
 
+// Stretch a geometry to fill exactly [-0.5, 0.5]^3, so an instance scaled by a body's size fills its box.
+function unitize(geo) {
+  geo.computeBoundingBox();
+  const bb = geo.boundingBox, c = bb.getCenter(new THREE.Vector3()), s = bb.getSize(new THREE.Vector3());
+  geo.translate(-c.x, -c.y, -c.z);
+  geo.scale(1 / s.x, 1 / s.y, 1 / s.z);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+// A broken lump of masonry: a block with chipped corners and the odd corner snapped off.
+function rockGeometry() {
+  const pts = [];
+  for (const x of [-0.5, 0.5]) for (const y of [-0.5, 0.5]) for (const z of [-0.5, 0.5]) {
+    if (pts.length > 2 && Math.random() < 0.22) continue; // corner broken off: leaves a slanted face
+    pts.push(new THREE.Vector3(x * rnd(0.6, 1), y * rnd(0.6, 1), z * rnd(0.6, 1)));
+  }
+  for (let n = 0; n < 7; n++) { // bulges and dents on the faces
+    const p = new THREE.Vector3(rnd(-0.45, 0.45), rnd(-0.45, 0.45), rnd(-0.45, 0.45)), a = Math.floor(rnd(0, 3));
+    p.setComponent(a, (Math.random() < 0.5 ? -0.5 : 0.5) * rnd(0.75, 1.05));
+    pts.push(p);
+  }
+  return unitize(new ConvexGeometry(pts));
+}
+
+// A snapped board along x: splintered, pointed ends and a slight warp.
+function plankGeometry() {
+  const geo = new THREE.BoxGeometry(1, 1, 1, 6, 1, 1), pos = geo.attributes.position;
+  const ends = new Map(), bend = rnd(-0.08, 0.08);
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
+    let dx = 0;
+    if (Math.abs(x) > 0.3) { // same offset for vertices that coincide, so faces stay closed
+      const key = `${x.toFixed(2)},${y > 0},${z > 0}`;
+      if (!ends.has(key)) ends.set(key, -Math.sign(x) * rnd(0, Math.abs(x) > 0.49 ? 0.35 : 0.06));
+      dx = ends.get(key);
+    }
+    pos.setXYZ(i, x + dx, y + bend * (1 - 4 * x * x), z);
+  }
+  return unitize(geo.toNonIndexed());
+}
+
 export function createWreckage({ scene, groundAt, cellAt, D, G, VX, VZ, sound = {}, onCollapse = () => {} }) {
   const bodies = [];
   const structures = [];
   let time = 0, objCount = 0, lastImpactSound = 0;
 
-  // --- chunks: one instanced mesh of unit boxes, scaled per instance -------------------------
-  const tileMesh = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshStandardMaterial({ roughness: 0.9 }), MAX_TILES);
-  tileMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-  tileMesh.castShadow = tileMesh.receiveShadow = true;
-  tileMesh.frustumCulled = false;
+  // --- chunks: instanced meshes of a few jagged rock and splintered plank shapes, each instance
+  // scaled to its body's box. Every shape has its own ring of slots; the oldest chunk gives way.
   const hidden = new THREE.Matrix4().makeScale(0, 0, 0);
-  const slotOwner = new Array(MAX_TILES).fill(null);
-  for (let n = 0; n < MAX_TILES; n++) { tileMesh.setMatrixAt(n, hidden); tileMesh.setColorAt(n, col1.setRGB(1, 1, 1)); }
-  scene.add(tileMesh);
-  let slotNext = 0, tilesDirty = false;
+  const chunkMat = new THREE.MeshStandardMaterial({ roughness: 0.92, flatShading: true });
+  function makePool(geo, size) {
+    const mesh = new THREE.InstancedMesh(geo, chunkMat, size);
+    mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    mesh.castShadow = mesh.receiveShadow = true;
+    mesh.frustumCulled = false;
+    for (let n = 0; n < size; n++) { mesh.setMatrixAt(n, hidden); mesh.setColorAt(n, col1.setRGB(1, 1, 1)); }
+    scene.add(mesh);
+    return { mesh, size, owner: new Array(size).fill(null), next: 0, dirty: false };
+  }
+  const ROCKS = 5, PLANKS = 3;
+  const rockPools = Array.from({ length: ROCKS }, () => makePool(rockGeometry(), Math.round(MAX_TILES * 0.7 / ROCKS)));
+  const plankPools = Array.from({ length: PLANKS }, () => makePool(plankGeometry(), Math.round(MAX_TILES * 0.3 / PLANKS)));
+  const pools = [...rockPools, ...plankPools];
+  const ROT_X_TO_Y = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), Math.PI / 2);
+  const ROT_X_TO_Z = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), -Math.PI / 2);
+  const qp = new THREE.Quaternion(), hp = new THREE.Vector3();
 
   // --- dust and spray puffs ---------------------------------------------------------------------
   const dustMesh = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 0),
@@ -91,7 +144,7 @@ export function createWreckage({ scene, groundAt, cellAt, D, G, VX, VZ, sound = 
   function newBody(p, q, h, density, life) {
     const b = {
       p: p.clone(), q: q.clone(), v: new THREE.Vector3(), w: new THREE.Vector3(), h: h.clone(), density, life,
-      delay: 0, hinge: null, shatterAt: Infinity, obj: null, off: null, s0: null, slot: -1, sleeping: false, dead: false, wet: false,
+      delay: 0, hinge: null, shatterAt: Infinity, obj: null, off: null, s0: null, pool: null, slot: -1, sleeping: false, dead: false, wet: false,
     };
     b.h.max(v1.setScalar(0.015));
     b.size = (b.h.x + b.h.y + b.h.z) * (2 / 3);
@@ -99,13 +152,19 @@ export function createWreckage({ scene, groundAt, cellAt, D, G, VX, VZ, sound = 
     return b;
   }
 
-  function addTile(p, q, h, color, density, life, v) {
+  // shape: 'rock' (masonry, concrete, glass, metal) or 'plank' (timber, grain along the longest side).
+  function addTile(p, q, h, color, density, life, v, shape = 'rock') {
+    const list = shape === 'plank' ? plankPools : rockPools, pool = list[Math.floor(Math.random() * list.length)];
+    if (shape === 'plank') { // the plank shape runs along x: turn it onto the longest axis
+      if (h.y > h.x && h.y >= h.z) { q = qp.copy(q).multiply(ROT_X_TO_Y); h = hp.set(h.y, h.x, h.z); }
+      else if (h.z > h.x && h.z > h.y) { q = qp.copy(q).multiply(ROT_X_TO_Z); h = hp.set(h.z, h.y, h.x); }
+    }
     const b = newBody(p, q, h, density, life);
-    const slot = slotNext; slotNext = (slotNext + 1) % MAX_TILES;
-    if (slotOwner[slot]) slotOwner[slot].dead = true; // pool is full: the oldest chunk gives way
-    slotOwner[slot] = b; b.slot = slot;
-    tileMesh.setColorAt(slot, color);
-    tileMesh.instanceColor.needsUpdate = true;
+    const slot = pool.next; pool.next = (pool.next + 1) % pool.size;
+    if (pool.owner[slot]) pool.owner[slot].dead = true; // pool is full: the oldest chunk gives way
+    pool.owner[slot] = b; b.pool = pool; b.slot = slot;
+    pool.mesh.setColorAt(slot, color);
+    pool.mesh.instanceColor.needsUpdate = true;
     if (v) b.v.copy(v);
     render(b);
     return b;
@@ -143,9 +202,9 @@ export function createWreckage({ scene, groundAt, cellAt, D, G, VX, VZ, sound = 
       b.obj.quaternion.copy(b.q);
       b.obj.scale.copy(b.s0).multiplyScalar(f);
       b.obj.position.copy(b.off).multiplyScalar(f).applyQuaternion(b.q).add(b.p);
-    } else if (slotOwner[b.slot] === b) {
-      tileMesh.setMatrixAt(b.slot, m1.compose(b.p, b.q, v1.copy(b.h).multiplyScalar(2 * f)));
-      tilesDirty = true;
+    } else if (b.pool.owner[b.slot] === b) {
+      b.pool.mesh.setMatrixAt(b.slot, m1.compose(b.p, b.q, v1.copy(b.h).multiplyScalar(2 * f)));
+      b.pool.dirty = true;
     }
   }
 
@@ -158,10 +217,10 @@ export function createWreckage({ scene, groundAt, cellAt, D, G, VX, VZ, sound = 
         objCount--;
         b.obj.traverse((m) => { if (m.isMesh && m.userData.own) m.geometry.dispose(); });
       }
-    } else if (slotOwner[b.slot] === b) {
-      slotOwner[b.slot] = null;
-      tileMesh.setMatrixAt(b.slot, hidden);
-      tilesDirty = true;
+    } else if (b.pool.owner[b.slot] === b) {
+      b.pool.owner[b.slot] = null;
+      b.pool.mesh.setMatrixAt(b.slot, hidden);
+      b.pool.dirty = true;
     }
   }
 
@@ -205,27 +264,42 @@ export function createWreckage({ scene, groundAt, cellAt, D, G, VX, VZ, sound = 
     const tint = (k) => col1.copy(base).multiplyScalar(rnd(0.8, 1.05)).lerp(DUST, k);
     const life = () => rnd(40, 60);
 
+    const plank = density < 1, shape = plank ? 'plank' : 'rock';
+    const spots = [];
+
     if (geo.type === 'BoxGeometry') {
-      // Irregular grid: each axis is cut at jittered positions into ~0.45 m pieces.
-      const P = geo.parameters, L = [P.width, P.height, P.depth], S = [scl0.x, scl0.y, scl0.z];
-      const n = L.map((l, i) => (l * S[i] < 0.25 ? 1 : Math.max(1, Math.min(6, Math.round((l * S[i]) / 0.45)))));
-      while (n[0] * n[1] * n[2] > 30) { const i = n.indexOf(Math.max(...n)); n[i]--; }
-      const cuts = L.map((l, i) => {
-        const c = [-l / 2];
-        for (let k = 1; k < n[i]; k++) c.push(-l / 2 + (k + rnd(-0.28, 0.28)) * (l / n[i]));
-        c.push(l / 2);
-        return c;
-      });
-      for (let i = 0; i < n[0]; i++) for (let j = 0; j < n[1]; j++) for (let k = 0; k < n[2]; k++) {
-        const lo = [cuts[0][i], cuts[1][j], cuts[2][k]], hi = [cuts[0][i + 1], cuts[1][j + 1], cuts[2][k + 1]];
+      // Split the block again and again at random places, biggest piece first. Masonry: each piece
+      // picks the size it stops at, so a few large wall sections survive among the rubble.
+      // Timber: split into narrow boards along the grain, and across it only when very long.
+      const P = geo.parameters, S = [scl0.x, scl0.y, scl0.z];
+      const queue = [[[-P.width / 2, -P.height / 2, -P.depth / 2], [P.width / 2, P.height / 2, P.depth / 2], 0.45]];
+      const pieces = [];
+      const stopSize = () => (Math.random() < 0.12 ? rnd(0.8, 1.1) : rnd(0.26, 0.5));
+      while (queue.length) {
+        const [lo, hi, stop] = queue.shift();
+        const len = [0, 1, 2].map((i) => (hi[i] - lo[i]) * S[i]);
+        const order = [0, 1, 2].sort((a, b) => len[b] - len[a]);
+        let ax = -1, f = rnd(0.3, 0.7);
+        if (plank) {
+          if (len[order[0]] > 1.3) ax = order[0];
+          else if (len[order[1]] > 0.3) { ax = order[1]; f = Math.min(0.6, rnd(0.12, 0.22) / len[ax]); }
+        } else if (len[order[0]] > stop) ax = order[0];
+        if (ax < 0 || pieces.length + queue.length >= 26) { pieces.push([lo, hi]); continue; }
+        const cut = lo[ax] + (hi[ax] - lo[ax]) * f, hi1 = [...hi], lo2 = [...lo];
+        hi1[ax] = cut; lo2[ax] = cut;
+        queue.push([lo, hi1, stopSize()], [lo2, hi, stopSize()]);
+      }
+      for (const [lo, hi] of pieces) {
         const c = v3.set((lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, (lo[2] + hi[2]) / 2).applyMatrix4(W);
         if (c.y < groundAt(c.x, c.z) - 0.05) continue; // part that was below ground
         const h = v2.set((hi[0] - lo[0]) * S[0], (hi[1] - lo[1]) * S[1], (hi[2] - lo[2]) * S[2]).multiplyScalar(0.5);
-        h.x *= rnd(0.82, 0.97); h.y *= rnd(0.82, 0.97); h.z *= rnd(0.82, 0.97);
+        h.x *= rnd(0.86, 0.98); h.y *= rnd(0.86, 0.98); h.z *= rnd(0.86, 0.98);
+        spots.push(c.clone());
         const q = q2.copy(quat0).multiply(q1.setFromEuler(e1.set(rnd(-0.12, 0.12), rnd(-0.12, 0.12), rnd(-0.12, 0.12))));
-        const t = addTile(c, q, h, tint(0.12), density, life(), pointVel(parent, c, spread, vel));
+        const t = addTile(c, q, h, tint(0.12), density, life(), pointVel(parent, c, spread, vel), shape);
         t.w.copy(parent.w).multiplyScalar(0.5).add(v1.set(rnd(-3, 3), rnd(-3, 3), rnd(-3, 3)).multiplyScalar(spread));
       }
+      gravel(parent, spots, P.width * S[0] * P.height * S[1] * P.depth * S[2], base, density, spread, plank);
       return;
     }
 
@@ -280,12 +354,32 @@ export function createWreckage({ scene, groundAt, cellAt, D, G, VX, VZ, sound = 
       n.copy(B).sub(A).cross(v4.copy(C).sub(A));
       if (n.lengthSq() < 1e-10) continue;
       n.normalize();
-      h.set(s * rnd(0.32, 0.48), rnd(0.025, 0.045), s * rnd(0.28, 0.42));
+      // Mixed sizes: mostly shingle-sized, some broad sheets, some small bits. Timber gives boards.
+      const k = Math.random() < 0.15 ? rnd(1.5, 2.2) : Math.random() < 0.3 ? rnd(0.4, 0.6) : 1;
+      if (plank) h.set(s * k * rnd(0.45, 0.65), rnd(0.018, 0.03), s * rnd(0.1, 0.17));
+      else h.set(s * k * rnd(0.32, 0.48), rnd(0.025, 0.045), s * k * rnd(0.28, 0.42));
       p.addScaledVector(n, -h.y);
       if (p.y < groundAt(p.x, p.z) - 0.05) continue;
+      spots.push(p.clone());
       const q = q2.setFromUnitVectors(UP, n).multiply(q1.setFromAxisAngle(UP, rnd(0, 6.28)));
-      const tb = addTile(p, q, h, tint(0.1), density, life(), pointVel(parent, p, spread, vel).addScaledVector(n, spread * 0.4));
+      const tb = addTile(p, q, h, tint(0.1), density, life(), pointVel(parent, p, spread, vel).addScaledVector(n, spread * 0.4), shape);
       tb.w.set(rnd(-4, 4), rnd(-4, 4), rnd(-4, 4)).multiplyScalar(0.3 + spread);
+    }
+    gravel(parent, spots, area * 0.05, base, density, spread, plank);
+  }
+
+  // Fine bits thrown out of a break: gravel and plaster for masonry, splinters for timber.
+  function gravel(parent, spots, volume, base, density, spread, plank) {
+    if (!spots.length) return;
+    const count = Math.min(9, 2 + Math.round(volume * 30));
+    for (let n = 0; n < count; n++) {
+      const at = spots[Math.floor(Math.random() * spots.length)];
+      const p = v3.copy(at).add(v1.set(rnd(-0.15, 0.15), rnd(0, 0.15), rnd(-0.15, 0.15)));
+      const h = plank ? v2.set(rnd(0.05, 0.11), rnd(0.008, 0.014), rnd(0.012, 0.02)) : v2.set(rnd(0.025, 0.06), rnd(0.02, 0.05), rnd(0.025, 0.06));
+      const color = col1.copy(base).multiplyScalar(rnd(0.7, 1)).lerp(DUST, plank ? 0.05 : 0.3);
+      const t = addTile(p, q2.setFromEuler(e1.set(rnd(0, 6), rnd(0, 6), rnd(0, 6))), h, color, plank ? density : 2.2, rnd(10, 20),
+        pointVel(parent, p, spread * 1.6 + 0.4, vel), plank ? 'plank' : 'rock');
+      t.w.set(rnd(-8, 8), rnd(-8, 8), rnd(-8, 8));
     }
   }
 
@@ -384,7 +478,7 @@ export function createWreckage({ scene, groundAt, cellAt, D, G, VX, VZ, sound = 
     }
     for (let n = n0; n < bodies.length; n++) if (!bodies[n].dead) bodies[alive++] = bodies[n]; // spawned by breakage this frame
     bodies.length = alive;
-    if (tilesDirty) { tileMesh.instanceMatrix.needsUpdate = true; tilesDirty = false; }
+    for (const pl of pools) if (pl.dirty) { pl.mesh.instanceMatrix.needsUpdate = true; pl.dirty = false; }
   }
 
   // --- structures ------------------------------------------------------------------------------------
