@@ -3,7 +3,7 @@
 A small 3D browser game: break a dam with a hammer, pickaxe, sledgehammer and dynamite, and watch the water
 burst through, erode the breach and flood the cozy village downstream.
 
-**Play:** https://garciamax.github.io/damb-destroyer/
+**Play:** https://garciamax.github.io/dam-destroyer/
 
 Built with [Three.js](https://threejs.org/) — no build step. Voxel dam, shallow-water ("virtual pipes")
 simulation, erosion, water pressure, structural collapse and debris physics, all in `main.js`.
