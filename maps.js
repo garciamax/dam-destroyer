@@ -159,7 +159,7 @@ const mountains = {
     const spots = [[1, 11], [1, 15.4], [1, 19.8], [1, 24.2], [-1, 12.8], [-1, 17.4], [-1, 22]];
     for (const [side, z] of spots) {
       const x = mCenter(z) + side * (4.4 + rand() * 1.2);
-      k.house({ x, z, rot: (side > 0 ? Math.PI : 0) + (rand() - 0.5) * 0.3, walls, roofs, roofPitch: 0.75 });
+      k.house({ x, z, rot: (side > 0 ? Math.PI : 0) + (rand() - 0.5) * 0.3, walls, roofs, roofPitch: 0.75, density: 0.65 }); // timber chalets
     }
     // Sawmill on the creek with a turning water wheel.
     {
@@ -173,7 +173,7 @@ const mountains = {
       for (let n = 0; n < 5; n++) logs.add(new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, 1.4, 6), k.M.wood).rotateX(Math.PI / 2).translateX((n % 3) * 0.19 - 0.19).translateZ(-(n >= 3 ? 0.16 : 0)));
       logs.position.set(-0.4, 0.1, 1.6);
       mill.add(k.withShadows(logs));
-      k.place(mill, x, z, { kind: 'building', colors: [0x7a4b2a, 0x5b4a3e] });
+      k.place(mill, x, z, { kind: 'building', colors: [0x7a4b2a, 0x5b4a3e], density: 0.65 });
       k.smoke(k.last, mill, mill.userData.chimney);
     }
     k.bridge(14, { deck: k.M.stone, post: k.M.stone });
@@ -308,17 +308,18 @@ const factory = {
   build(k) {
     const { rand } = k;
     // Main hall with two smokestacks behind it.
-    k.place(makeHall(k, 4.5, 7, 2.4), -7, 12.5, { kind: 'building', colors: [0xb8afa0, 0x6f767d] });
+    k.place(makeHall(k, 4.5, 7, 2.4), -7, 12.5, { kind: 'building', colors: [0xb8afa0, 0x6f767d], density: 2.4 });
     for (const [z, H] of [[10, 7.5], [14.6, 6]]) {
       const s = makeStack(k, H);
       k.place(s, -10.6, z, { kind: 'tower', colors: [0xc9c4bb, 0xb03a2e] });
       k.smoke(k.last, s, s.userData.top, 1.9);
     }
-    k.place(makeOffice(k), -6.4, 19.6, { kind: 'building', colors: [0xe4ddd0, 0x6f767d] });
-    for (const [x, z] of [[6.2, 6.8], [8.6, 6.8], [7.4, 9.1]]) k.place(makeTank(k, 1.0, 1.9), x, z, { kind: 'building', colors: [0xd8dde0] });
+    k.place(makeOffice(k), -6.4, 19.6, { kind: 'building', colors: [0xe4ddd0, 0x6f767d], density: 2.4 });
+    // Empty steel tanks tear off their footings in one piece and float.
+    for (const [x, z] of [[6.2, 6.8], [8.6, 6.8], [7.4, 9.1]]) k.place(makeTank(k, 1.0, 1.9), x, z, { kind: 'building', colors: [0xd8dde0], shatter: false, density: 0.35 });
     const wh = k.makeHouse(3, 5, 1.5, k.mat(0x8d9aa6), k.mat(0x5b6670, { roughness: 0.6 }), { chimney: false, windows: false, roofPitch: 0.25 });
     wh.add(k.box(0.04, 1.1, 1.8, k.mat(0x3d4247), -1.51, 0.55, 0)); // loading door
-    k.place(wh, 9.6, 12.9, { kind: 'building', rot: -Math.PI / 2, colors: [0x8d9aa6, 0x5b6670], r: 2.6 });
+    k.place(wh, 9.6, 12.9, { kind: 'building', rot: -Math.PI / 2, colors: [0x8d9aa6, 0x5b6670], r: 2.6, density: 1.2 }); // steel-clad
     // Shipping containers, some stacked: they float off first.
     const cColors = [0xc0392b, 0x2e86c1, 0x27ae60, 0xd68910, 0x7d3c98, 0x566573];
     const cMats = cColors.map((c) => k.mat(c, { roughness: 0.7 }));

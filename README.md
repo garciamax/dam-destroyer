@@ -14,7 +14,9 @@ Pick a map with the switcher at the top of the HUD (or press **M** to cycle, or 
 Map definitions (terrain, colours, lighting, dam material and scenery) live in `maps.js`.
 
 Built with [Three.js](https://threejs.org/) — no build step. Voxel dam, shallow-water ("virtual pipes")
-simulation, erosion, water pressure, structural collapse and debris physics, all in `main.js`.
+simulation, erosion, water pressure, structural collapse and debris physics in `main.js`; buildings, towers and
+bridges fail in `wreck.js`: they lean under the flood's load, then their walls topple and shatter, roofs and
+chimneys come off, timber floats away and masonry sinks, and the foundations stay behind.
 
 ## Controls
 - **Mouse:** hold left button to use the tool · right drag to rotate · middle drag to pan · wheel to zoom · 1–4 tools · M next map · R reset
