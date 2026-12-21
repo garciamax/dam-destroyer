@@ -24,7 +24,7 @@ until the breach grows and the reservoir drains.
    collapse, debris, 4 tools unlocked by blocks destroyed, sound, reservoir drain win state.
 2. **Feel pass**: better water rendering (shader with foam, waterfall spray particles),
    crack decals, a slow-motion moment on breach, better tool animations.
-3. **Materials and levels**: wood/beaver dam → earth → stone → concrete → reinforced mega-dam.
+3. **Materials and levels**: three maps are in (Forest Village, Mountains, Factory) with a map switcher; next: wood/beaver dam → earth → stone → concrete → reinforced mega-dam.
    Rebar voxels that need specific tools.
 4. **Progression**: currency from water released and blocks destroyed. Tool shop and upgrades
    (Hammer → Pickaxe → Sledgehammer → Jackhammer → Drill → Dynamite → Excavator → ...).

@@ -5,11 +5,19 @@ burst through, erode the breach and flood the cozy village downstream.
 
 **Play:** https://garciamax.github.io/dam-destroyer/
 
+## Maps
+Pick a map with the switcher at the top of the HUD (or press **M** to cycle, or open `?map=village|mountains|factory`).
+- **Forest Village**: a wooded valley with a creek, cottages, a footbridge and a windmill.
+- **Mountains**: a narrow alpine gorge with snowy peaks, a steep fast river, chalets, a sawmill with a water wheel and a chapel.
+- **Factory**: a tougher concrete dam above an industrial yard with a straight canal, a sawtooth-roof hall, smokestacks, tanks and stacked shipping containers.
+
+Map definitions (terrain, colours, lighting, dam material and scenery) live in `maps.js`.
+
 Built with [Three.js](https://threejs.org/) — no build step. Voxel dam, shallow-water ("virtual pipes")
 simulation, erosion, water pressure, structural collapse and debris physics, all in `main.js`.
 
 ## Controls
-- **Mouse:** hold left button to use the tool · right drag to rotate · middle drag to pan · wheel to zoom · 1–4 tools · R reset
+- **Mouse:** hold left button to use the tool · right drag to rotate · middle drag to pan · wheel to zoom · 1–4 tools · M next map · R reset
 - **Touch:** tap / hold the dam to use the tool · drag elsewhere to rotate · two fingers to rotate and pinch-zoom
 
 ## Run locally

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { MAPS, MAP_LIST, smoothstep } from './maps.js';
 
 // ---------------------------------------------------------------------------
 // World constants
@@ -25,25 +26,30 @@ const TOOLS = [
   { name: 'Dynamite',     dmg: 700, radius: 2.6,  cd: 0.9,  unlock: 200, impulse: 12, shake: 0.5, fuse: 1.6 },
 ];
 
-const smoothstep = (a, b, x) => { let t = (x - a) / (b - a); t = Math.max(0, Math.min(1, t)); return t * t * (3 - 2 * t); };
+// ---------------------------------------------------------------------------
+// Map selection: ?map=<id> in the URL, else the last map played, else the village.
+// Switching maps reloads the page so every system starts from a clean slate.
+// ---------------------------------------------------------------------------
+const MAP_KEY = 'dam-destroyer-map';
+const MAP = (() => {
+  let id = new URLSearchParams(location.search).get('map');
+  if (!MAPS[id]) { try { id = localStorage.getItem(MAP_KEY); } catch { id = null; } }
+  if (!MAPS[id]) id = MAP_LIST[0].id;
+  try { localStorage.setItem(MAP_KEY, id); } catch { /* storage blocked */ }
+  return MAPS[id];
+})();
+function switchMap(id) {
+  if (!MAPS[id] || id === MAP.id) return;
+  const url = new URL(location.href);
+  url.searchParams.set('map', id);
+  location.href = url.toString();
+}
+
 const cellX = (i) => (i + 0.5) * VS - HALF;
 const cellZ = (j) => (j + 0.5) * VS - HALF;
-const bedAt = (z) => 2 - z * 0.06;
-const centerAt = (z) => Math.sin(z * 0.07) * 3;
-
-function terrainH(x, z) {
-  const bed = bedAt(z);
-  const hw = 10 + 9 * smoothstep(-3, -14, z) - 3 * smoothstep(4, 14, z); // gorge at the dam, lake upstream
-  const d = Math.abs(x - centerAt(z));
-  let h;
-  if (d < hw) h = bed + 0.6 * (d / hw) ** 2;
-  else { const e = d - hw; h = bed + 0.6 + Math.min(16, e * 1.3 + e * e * 0.03); }
-  h -= 0.45 * Math.exp(-(d * d) / 1.2) * smoothstep(2.2, 4.5, z); // creek channel below the dam
-  const rough = smoothstep(hw - 1, hw + 5, d);
-  h += (Math.sin(x * 0.35 + z * 0.21) * 0.6 + Math.sin(x * 0.83 - z * 0.67) * 0.3 + Math.sin(z * 1.3 + x * 0.1) * 0.15) * rough;
-  h += Math.sin(x * 2.1 + z * 1.7) * 0.03;
-  return h;
-}
+const bedAt = MAP.bed;
+const centerAt = MAP.center;
+const terrainH = MAP.terrain;
 
 // ---------------------------------------------------------------------------
 // Renderer / scene
@@ -58,8 +64,9 @@ renderer.toneMapping = THREE.ACESFilmicToneMapping;
 document.body.appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
-scene.background = new THREE.Color(0x9cc7e6);
-scene.fog = new THREE.Fog(0x9cc7e6, 70, 150);
+scene.background = new THREE.Color(MAP.sky);
+scene.fog = new THREE.Fog(MAP.sky, 70, 150);
+document.body.style.background = scene.background.getStyle();
 
 const camera = new THREE.PerspectiveCamera(55, window.innerWidth / window.innerHeight, 0.1, 400);
 camera.position.set(9, 17, 29);
@@ -82,8 +89,8 @@ controls.minDistance = 4;
 controls.maxDistance = 95;
 controls.update();
 
-scene.add(new THREE.HemisphereLight(0xdfefff, 0x5a5040, 1.1));
-const sun = new THREE.DirectionalLight(0xffe8c8, 2.3);
+scene.add(new THREE.HemisphereLight(...MAP.hemi));
+const sun = new THREE.DirectionalLight(...MAP.sun);
 sun.position.set(28, 40, 18);
 sun.castShadow = true;
 sun.shadow.mapSize.set(IS_TOUCH ? 1024 : 2048, IS_TOUCH ? 1024 : 2048);
@@ -121,24 +128,13 @@ function gridGeometry(heightFn) {
 const terrainGeo = gridGeometry((c) => T[c]);
 {
   const col = terrainGeo.attributes.color.array;
-  const sand = new THREE.Color(0.78, 0.71, 0.52), grass = new THREE.Color(0.36, 0.55, 0.25),
-        rock = new THREE.Color(0.52, 0.5, 0.46), mud = new THREE.Color(0.42, 0.37, 0.28), dirt = new THREE.Color(0.62, 0.5, 0.35),
-        tmp = new THREE.Color();
+  const tmp = new THREE.Color();
   for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
-    const c = j * N + i, h = T[c], z = cellZ(j);
+    const c = j * N + i, h = T[c], x = cellX(i), z = cellZ(j);
     const hx = T[j * N + Math.min(N - 1, i + 1)] - T[j * N + Math.max(0, i - 1)];
     const hz = T[Math.min(N - 1, j + 1) * N + i] - T[Math.max(0, j - 1) * N + i];
     const slope = Math.hypot(hx, hz) / (2 * VS);
-    const above = h - bedAt(z);
-    const dc = cellX(i) - centerAt(z);
-    if (z < 0 && h < RES_LEVEL) tmp.copy(mud).lerp(sand, smoothstep(RES_LEVEL - 1.5, RES_LEVEL, h));
-    else if (z > 2.2) { // village meadow with a gravel creek bed and a footpath
-      tmp.copy(grass).lerp(sand, 1 - smoothstep(1.0, 1.8, Math.abs(dc)));
-      if (z > 3.5 && dc > 2.6 && dc < 3.3) tmp.copy(dirt);
-    }
-    else if (above < 0.8) tmp.copy(sand);
-    else tmp.copy(grass).lerp(sand, 1 - smoothstep(0.8, 1.6, above));
-    tmp.lerp(rock, smoothstep(0.7, 1.3, slope));
+    MAP.paint({ x, z, h, slope, above: h - bedAt(z), dc: x - centerAt(z), res: RES_LEVEL }, tmp);
     const n = 0.92 + 0.16 * (Math.sin(i * 12.9898 + j * 78.233) * 43758.5453 % 1 + 1) / 2;
     tmp.multiplyScalar(n).convertSRGBToLinear();
     col[c * 3] = tmp.r; col[c * 3 + 1] = tmp.g; col[c * 3 + 2] = tmp.b;
@@ -178,7 +174,7 @@ for (let i = 0; i < N; i++) {
   for (let r = fr; r < DAM_H; r++) for (let k = 0; k < DAM_D; k++) {
     const v = vIdx(i, r, k);
     const toughness = 1 + 0.25 * (1 - r / DAM_H); // the base of the dam is a bit sturdier
-    maxHp[v] = hp[v] = (85 + Math.random() * 30) * toughness;
+    maxHp[v] = hp[v] = (85 + Math.random() * 30) * toughness * MAP.dam.hp;
     voxInst[v] = voxCount++;
   }
 }
@@ -197,9 +193,9 @@ for (let v = 0; v < VOX; v++) {
   voxPos(v, dummy.position); dummy.updateMatrix();
   voxMesh.setMatrixAt(inst, dummy.matrix);
   const r = vR(v);
-  const g = 0.56 + Math.random() * 0.07 + (r === DAM_H - 1 ? 0.12 : 0) + ((r % 4 === 0) ? -0.03 : 0);
-  voxBaseColor[inst * 3] = g; voxBaseColor[inst * 3 + 1] = g * 0.98; voxBaseColor[inst * 3 + 2] = g * 0.93;
-  voxMesh.setColorAt(inst, tmpC.setRGB(g, g * 0.98, g * 0.93));
+  const g = MAP.dam.color(r, r === DAM_H - 1, Math.random()), [tr, tg, tb] = MAP.dam.tint;
+  voxBaseColor[inst * 3] = g * tr; voxBaseColor[inst * 3 + 1] = g * tg; voxBaseColor[inst * 3 + 2] = g * tb;
+  voxMesh.setColorAt(inst, tmpC.setRGB(g * tr, g * tg, g * tb));
 }
 scene.add(voxMesh);
 
@@ -388,8 +384,8 @@ function updateWaterMesh(normals) {
 }
 
 // ---------------------------------------------------------------------------
-// Village: houses, trees, bridge, windmill, boats, chimney smoke.
-// Houses, trees and the bridge get washed away when the flood reaches them.
+// Scenery: each map places houses, trees, bridges, boats, smoke and so on through
+// the kit below. Anything registered with a `kind` gets washed away by the flood.
 // ---------------------------------------------------------------------------
 function mulberry32(a) {
   return () => { a = (a + 0x6d2b79f5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
@@ -405,124 +401,81 @@ const cellAt = (x, z) => {
   return i < 0 || j < 0 || i >= N || j >= N ? -1 : j * N + i;
 };
 
-const village = []; // things the flood can wash away
+// How much water (depth, depth x speed) each kind of object withstands, and how it breaks up.
+const KINDS = {
+  building: { depth: 0.4,  flow: 0.9,  debris: 12, size: [0.25, 0.35], counts: true },
+  tower:    { depth: 0.6,  flow: 1.4,  debris: 14, size: [0.2, 0.3] },
+  bridge:   { depth: 0.3,  flow: 0.5,  debris: 8,  size: [0.12, 0.2] },
+  small:    { depth: 0.25, flow: 0.45, debris: 5,  size: [0.15, 0.25] },
+  tree:     { depth: 0.3,  flow: 0.6,  debris: 4,  size: [0.12, 0.2] },
+};
+const village = [];  // things the flood can wash away
+const blockers = []; // [x, z, radius] kept clear of trees and rocks
+const spinners = []; // windmill blades, water wheels
+const emitters = []; // smoke sources
+const boats = [];
 let housesLost = 0;
 const mat = (color, extra = {}) => new THREE.MeshStandardMaterial({ color, roughness: 0.85, ...extra });
 const M = {
-  wood: mat(0x8a5c36), darkWood: mat(0x4e3420), stone: mat(0x9a948a), cream: mat(0xf1e6cf),
+  wood: mat(0x8a5c36), darkWood: mat(0x4e3420), stone: mat(0x9a948a), cream: mat(0xf1e6cf), concrete: mat(0xb4b0a8),
   window: mat(0xffe3a0, { emissive: 0x7a5418, roughness: 0.4 }),
 };
-const WALLS = [0xf2e8d5, 0xe9d8b4, 0xf4d9c6, 0xdfe7ea, 0xf0e2a8];
-const ROOFS = [0xb5482f, 0x8c3b2a, 0x5f6f86, 0x9a5b34, 0x6d4c41];
-const wallMats = WALLS.map((c) => mat(c)), roofMats = ROOFS.map((c) => mat(c, { roughness: 0.7 }));
 
 function withShadows(o) { o.traverse((m) => { if (m.isMesh) { m.castShadow = true; m.receiveShadow = true; } }); return o; }
 function box(w, h, d, material, x = 0, y = 0, z = 0) { const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), material); m.position.set(x, y, z); return m; }
 
 // A house with its ridge along local z and its front door facing local +x.
-function makeHouse(bx, bz, h, wallMat, roofMat) {
+function makeHouse(bx, bz, h, wallMat, roofMat, { chimney = true, windows = true, roofPitch = 0.55 } = {}) {
   const g = new THREE.Group();
   g.add(box(bx, h + 0.5, bz, wallMat, 0, (h - 0.5) / 2, 0)); // extends below ground for slopes
-  const rh = bx * 0.55, o = 0.14;
+  const rh = bx * roofPitch, o = 0.14;
   const shape = new THREE.Shape([new THREE.Vector2(-bx / 2 - o, 0), new THREE.Vector2(bx / 2 + o, 0), new THREE.Vector2(0, rh)]);
   const roofGeo = new THREE.ExtrudeGeometry(shape, { depth: bz + 2 * o, bevelEnabled: false });
   roofGeo.translate(0, h, -(bz + 2 * o) / 2);
   g.add(new THREE.Mesh(roofGeo, roofMat));
-  g.add(box(0.2, 0.7, 0.2, M.stone, -bx * 0.22, h + rh * 0.55, bz * 0.25)); // chimney
-  g.add(box(0.03, 0.6, 0.34, M.darkWood, bx / 2 + 0.01, 0.3, 0)); // door
-  for (const s of [-1, 1]) {
-    g.add(box(0.03, 0.28, 0.28, M.window, bx / 2 + 0.01, h * 0.58, s * bz * 0.3));
-    g.add(box(0.28, 0.28, 0.03, M.window, 0, h * 0.58, s * (bz / 2 + 0.01)));
+  if (chimney) g.add(box(0.2, 0.7, 0.2, M.stone, -bx * 0.22, h + rh * 0.55, bz * 0.25));
+  if (windows) {
+    g.add(box(0.03, 0.6, 0.34, M.darkWood, bx / 2 + 0.01, 0.3, 0)); // door
+    for (const s of [-1, 1]) {
+      g.add(box(0.03, 0.28, 0.28, M.window, bx / 2 + 0.01, h * 0.58, s * bz * 0.3));
+      g.add(box(0.28, 0.28, 0.03, M.window, 0, h * 0.58, s * (bz / 2 + 0.01)));
+    }
   }
   g.userData.chimney = new THREE.Vector3(-bx * 0.22, h + rh * 0.55 + 0.4, bz * 0.25);
   return withShadows(g);
 }
 
-const chimneys = [];
-const houseSpots = [[1, 6], [1, 9.6], [1, 13.4], [1, 17], [1, 20.6], [1, 24], [-1, 7.4], [-1, 10.8], [-1, 15.2], [-1, 18.8], [-1, 22.4]];
-for (const [side, z] of houseSpots) {
-  const w = Math.floor(rand() * WALLS.length), r = Math.floor(rand() * ROOFS.length);
-  const house = makeHouse(1.2 + rand() * 0.4, 1.4 + rand() * 0.6, 0.9 + rand() * 0.35, wallMats[w], roofMats[r]);
-  const x = centerAt(z) + side * (4.9 + rand() * 0.9);
-  house.position.set(x, groundAt(x, z), z);
-  house.rotation.y = (side > 0 ? Math.PI : 0) + (rand() - 0.5) * 0.3; // door faces the creek
-  scene.add(house);
-  house.updateMatrixWorld();
-  const o = { kind: 'house', x, z, obj: house, alive: true, depth: 0.4, flow: 0.9,
-    colors: [new THREE.Color(WALLS[w]), new THREE.Color(ROOFS[r]), new THREE.Color(WALLS[w])] };
-  village.push(o);
-  chimneys.push({ house: o, pos: house.localToWorld(house.userData.chimney.clone()), timer: rand() * 0.8 });
-}
+const matCache = new Map();
+const cachedMat = (c, extra) => { const key = c + JSON.stringify(extra); if (!matCache.has(key)) matCache.set(key, mat(c, extra)); return matCache.get(key); };
 
-// Wooden footbridge over the creek.
-{
-  const z = 12.6, x = centerAt(z), y = Math.max(groundAt(x - 1.8, z), groundAt(x + 1.8, z)) + 0.3;
-  const g = new THREE.Group();
-  g.add(box(3.8, 0.1, 0.9, M.wood));
-  for (const s of [-1, 1]) {
-    g.add(box(3.8, 0.06, 0.06, M.wood, 0, 0.45, s * 0.42));
-    for (const px of [-1.75, 0, 1.75]) g.add(box(0.07, 0.5, 0.07, M.darkWood, px, 0.2, s * 0.42));
-    g.add(box(0.12, 0.8, 0.12, M.darkWood, s * 1.75, -0.4, 0));
-  }
-  g.position.set(x, y, z);
-  scene.add(withShadows(g));
-  village.push({ kind: 'bridge', x, z, obj: g, alive: true, depth: 0.3, flow: 0.5, colors: [new THREE.Color(0x8a5c36)] });
-}
-
-// Windmill on the ridge.
-const windmill = new THREE.Group();
-const blades = new THREE.Group();
-{
-  const z = 15, x = centerAt(z) - 15.5;
-  windmill.add(new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.85, 4.4, 8), M.cream).translateY(1.0));
-  windmill.add(new THREE.Mesh(new THREE.ConeGeometry(0.8, 1.0, 8), roofMats[0]).translateY(3.7));
-  windmill.add(box(0.3, 0.5, 0.04, M.darkWood, 0, 0.05, 0.8)); // door
-  for (let k = 0; k < 4; k++) {
-    const arm = new THREE.Group();
-    arm.add(box(0.06, 2.3, 0.05, M.darkWood, 0, 1.15, 0));
-    arm.add(box(0.34, 1.7, 0.03, M.cream, 0.2, 1.35, 0));
-    arm.rotation.z = (k * Math.PI) / 2;
-    blades.add(arm);
-  }
-  blades.add(box(0.22, 0.22, 0.3, M.darkWood));
-  blades.position.set(0, 3.1, 0.75);
-  windmill.add(blades);
-  windmill.position.set(x, groundAt(x, z), z);
-  windmill.rotation.y = 0.5; // turned a little towards the valley
-  scene.add(withShadows(windmill));
-}
-
-// Trees (instanced): pines higher up, round trees lower down.
-const MAXT = 150;
+// Instanced trees: pines and round trees.
 const treeGeoTrunk = new THREE.CylinderGeometry(0.07, 0.1, 1, 6);
-const trunkMesh = new THREE.InstancedMesh(treeGeoTrunk, M.wood, MAXT);
-const pineMesh = new THREE.InstancedMesh(new THREE.ConeGeometry(0.55, 1.6, 7), mat(0xffffff, { flatShading: true }), MAXT);
-const roundMesh = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(0.6, 0), mat(0xffffff, { flatShading: true }), MAXT);
-for (const m of [trunkMesh, pineMesh, roundMesh]) { m.castShadow = true; m.receiveShadow = true; m.frustumCulled = false; }
-{
-  const blockers = village.map((o) => [o.x, o.z, 1.9]).concat([[windmill.position.x, windmill.position.z, 2.6]]);
+function plantTrees({ count, maxSlope = 0.9, ok = () => true, pine = () => rand() < 0.5, pineHue = [0.36, 0.04], pineLight = [0.22, 0.07] }) {
+  const trunkMesh = new THREE.InstancedMesh(treeGeoTrunk, M.wood, count);
+  const pineMesh = new THREE.InstancedMesh(new THREE.ConeGeometry(0.55, 1.6, 7), mat(0xffffff, { flatShading: true }), count);
+  const roundMesh = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(0.6, 0), mat(0xffffff, { flatShading: true }), count);
+  for (const m of [trunkMesh, pineMesh, roundMesh]) { m.castShadow = true; m.receiveShadow = true; m.frustumCulled = false; }
   let nt = 0, np = 0, nr = 0;
   const col = new THREE.Color();
-  for (let n = 0; n < 6000 && nt < MAXT; n++) {
+  for (let n = 0; n < count * 40 && nt < count; n++) {
     const x = (rand() * 2 - 1) * 30.5, z = (rand() * 2 - 1) * 30.5;
     if (z > 25 && x > -3) continue; // keep the default camera view clear
-    const h = groundAt(x, z), bed = bedAt(z), dc = x - centerAt(z);
+    const h = groundAt(x, z), dc = x - centerAt(z);
     const sl = Math.hypot(groundAt(x + 0.5, z) - groundAt(x - 0.5, z), groundAt(x, z + 0.5) - groundAt(x, z - 0.5));
-    if (sl > 0.9) continue;
+    if (sl > maxSlope) continue;
     if (z < 2.5 ? h < RES_LEVEL + 0.5 : Math.abs(dc) < 1.8) continue; // not in the lake or the creek
     if (z > -1.5 && z < 4 && h < DAM_TOP + 1) continue; // not on the dam
-    if (z > 3.5 && dc > 2.3 && dc < 3.6) continue; // not on the footpath
     if (blockers.some(([bx, bz, r]) => (x - bx) ** 2 + (z - bz) ** 2 < r * r)) continue;
-    if (h < bed + 1.5 && rand() < 0.35) continue; // sparser on the valley floor
-    const s = 0.7 + rand() * 0.6, pine = h > bed + 6 ? rand() < 0.75 : rand() < 0.3;
+    if (!ok(x, z, h, dc)) continue;
+    const s = 0.7 + rand() * 0.6, isPine = pine(h, z);
     dummy.rotation.set(0, rand() * 6, 0);
     dummy.position.set(x, h + 0.45 * s, z); dummy.scale.set(s, s * 0.9, s); dummy.updateMatrix();
     trunkMesh.setMatrixAt(nt, dummy.matrix);
     let crown, idx;
-    if (pine) {
+    if (isPine) {
       crown = pineMesh; idx = np++;
       dummy.position.set(x, h + 1.4 * s, z); dummy.scale.setScalar(s); dummy.updateMatrix();
-      col.setHSL(0.36 + rand() * 0.04, 0.42, 0.22 + rand() * 0.07, THREE.SRGBColorSpace);
+      col.setHSL(pineHue[0] + rand() * pineHue[1], 0.42, pineLight[0] + rand() * pineLight[1], THREE.SRGBColorSpace);
     } else {
       crown = roundMesh; idx = nr++;
       dummy.position.set(x, h + 1.15 * s, z); dummy.scale.set(s, s * (0.9 + rand() * 0.3), s); dummy.updateMatrix();
@@ -530,51 +483,128 @@ for (const m of [trunkMesh, pineMesh, roundMesh]) { m.castShadow = true; m.recei
     }
     crown.setMatrixAt(idx, dummy.matrix);
     crown.setColorAt(idx, col);
-    village.push({ kind: 'tree', x, z, alive: true, depth: 0.3, flow: 0.6, inst: [[trunkMesh, nt], [crown, idx]],
-      colors: [col.clone(), new THREE.Color(0x8a5c36)] });
+    village.push({ kind: 'tree', x, z, alive: true, inst: [[trunkMesh, nt], [crown, idx]], colors: [col.clone(), new THREE.Color(0x8a5c36)] });
     nt++;
   }
   trunkMesh.count = nt; pineMesh.count = np; roundMesh.count = nr;
   scene.add(trunkMesh, pineMesh, roundMesh);
 }
 
-// Rowboats on the lake: they float on the water surface and drift with the current.
-function makeBoat(color) {
+// Instanced boulders (decoration only).
+function placeRocks({ count, color, maxSlope = 1.4, ok = () => true }) {
+  const mesh = new THREE.InstancedMesh(new THREE.DodecahedronGeometry(0.5, 0), mat(color, { flatShading: true }), count);
+  mesh.castShadow = mesh.receiveShadow = true;
+  const c = new THREE.Color();
+  let n = 0;
+  for (let t = 0; t < count * 40 && n < count; t++) {
+    const x = (rand() * 2 - 1) * 30.5, z = (rand() * 2 - 1) * 30.5;
+    if (z > 25 && x > -3) continue;
+    const h = groundAt(x, z), dc = x - centerAt(z);
+    if (Math.hypot(groundAt(x + 0.5, z) - groundAt(x - 0.5, z), groundAt(x, z + 0.5) - groundAt(x, z - 0.5)) > maxSlope) continue;
+    if (z < 2.5 ? h < RES_LEVEL + 0.3 : Math.abs(dc) < 1.6) continue;
+    if (z > -1.5 && z < 4 && h < DAM_TOP + 1) continue;
+    if (blockers.some(([bx, bz, r]) => (x - bx) ** 2 + (z - bz) ** 2 < r * r)) continue;
+    if (!ok(x, z, h, dc)) continue;
+    const s = 0.4 + rand() * 0.9;
+    dummy.position.set(x, h + s * 0.15, z); dummy.rotation.set(rand() * 6, rand() * 6, rand() * 6);
+    dummy.scale.set(s * (1 + rand() * 0.5), s * 0.7, s); dummy.updateMatrix();
+    mesh.setMatrixAt(n, dummy.matrix);
+    mesh.setColorAt(n, c.set(color).multiplyScalar(0.85 + rand() * 0.3));
+    n++;
+  }
+  mesh.count = n;
+  scene.add(mesh);
+}
+
+function makeBoat(color, scale = 1) {
   const g = new THREE.Group();
   g.add(box(0.7, 0.22, 1.6, mat(color), 0, 0.05, 0));
   g.add(box(0.56, 0.06, 1.4, M.darkWood, 0, 0.14, 0));
   g.add(box(0.6, 0.05, 0.2, M.wood, 0, 0.2, 0.15));
+  g.scale.set(scale, 1, scale);
   return withShadows(g);
 }
-const boats = [[-4, -9, 0xd9d2c3], [5, -17, 0x4f7ea8]].map(([x, z, color], n) => {
-  const g = makeBoat(color);
-  g.rotation.y = n * 1.3;
-  scene.add(g);
-  return { g, x, z, vx: 0, vz: 0, phase: n * 2 };
-});
+
+// The kit each map's build() works with.
+const kit = {
+  rand, groundAt, mat, box, M, withShadows, makeHouse, last: null,
+  // Adds an object at ground level. With `kind` the flood can wash it away; `r` keeps trees clear of it.
+  place(obj, x, z, { rot = 0, kind = null, colors = [0x888888], r = 1.9 } = {}) {
+    obj.position.set(x, groundAt(x, z), z);
+    obj.rotation.y = rot;
+    scene.add(obj);
+    obj.updateMatrixWorld(true);
+    blockers.push([x, z, r]);
+    kit.last = null;
+    if (kind) {
+      const o = { kind, x, z, obj, alive: true, colors: colors.map((c) => new THREE.Color(c)) };
+      village.push(o);
+      kit.last = o;
+    }
+    return kit.last;
+  },
+  house({ x, z, rot, walls, roofs, roofPitch }) {
+    const w = walls[Math.floor(rand() * walls.length)], r = roofs[Math.floor(rand() * roofs.length)];
+    const house = makeHouse(1.2 + rand() * 0.4, 1.4 + rand() * 0.6, 0.9 + rand() * 0.35, cachedMat(w), cachedMat(r, { roughness: 0.7 }), { roofPitch });
+    const o = kit.place(house, x, z, { rot, kind: 'building', colors: [w, r, w] });
+    kit.smoke(o, house, house.userData.chimney);
+    return o;
+  },
+  // Footbridge across the creek at z.
+  bridge(z, { deck = M.wood, post = M.darkWood, rail = deck } = {}) {
+    const x = centerAt(z), y = Math.max(groundAt(x - 1.8, z), groundAt(x + 1.8, z)) + 0.3;
+    const g = new THREE.Group();
+    g.add(box(3.8, 0.1, 0.9, deck));
+    for (const s of [-1, 1]) {
+      g.add(box(3.8, 0.06, 0.06, rail, 0, 0.45, s * 0.42));
+      for (const px of [-1.75, 0, 1.75]) g.add(box(0.07, 0.5, 0.07, post, px, 0.2, s * 0.42));
+      g.add(box(0.12, 0.8, 0.12, post, s * 1.75, -0.4, 0));
+    }
+    g.position.set(x, y, z);
+    scene.add(withShadows(g));
+    village.push({ kind: 'bridge', x, z, obj: g, alive: true, colors: [deck.color.clone()] });
+  },
+  // Smoke from a point in obj's local space, while `owner` is still standing.
+  smoke(owner, obj, local, size = 1) {
+    emitters.push({ owner, pos: obj.localToWorld(local.clone()), timer: rand() * 0.8, size });
+  },
+  spin(obj, axis, speed) { spinners.push({ obj, axis, speed }); },
+  trees: plantTrees,
+  rocks: placeRocks,
+  boat(x, z, color, scale = 1) {
+    const g = makeBoat(color, scale);
+    g.rotation.y = boats.length * 1.3;
+    scene.add(g);
+    boats.push({ g, x, z, vx: 0, vz: 0, phase: boats.length * 2 });
+  },
+};
 
 // Chimney smoke (instanced puffs).
-const SMOKE = 80;
+const SMOKE = 100;
 const smokeMesh = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 0),
-  new THREE.MeshStandardMaterial({ color: 0xf2f2f2, transparent: true, opacity: 0.55, depthWrite: false, flatShading: true }), SMOKE);
+  new THREE.MeshStandardMaterial({ color: MAP.smoke, transparent: true, opacity: 0.55, depthWrite: false, flatShading: true }), SMOKE);
 smokeMesh.frustumCulled = false;
 smokeMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-const puffs = Array.from({ length: SMOKE }, () => ({ x: 0, y: 0, z: 0, age: 0, life: 0 }));
+const puffs = Array.from({ length: SMOKE }, () => ({ x: 0, y: 0, z: 0, age: 0, life: 0, size: 1 }));
 let puffNext = 0;
 scene.add(smokeMesh);
+
+MAP.build(kit);
+const buildingsTotal = village.filter((o) => KINDS[o.kind].counts).length;
 
 const zeroMatrix = new THREE.Matrix4().makeScale(0, 0, 0);
 function washAway(o, c) {
   o.alive = false;
   if (o.obj) o.obj.visible = false;
   if (o.inst) for (const [m, k] of o.inst) { m.setMatrixAt(k, zeroMatrix); m.instanceMatrix.needsUpdate = true; }
-  const n = o.kind === 'house' ? 12 : o.kind === 'bridge' ? 8 : 4;
+  const kind = KINDS[o.kind];
   const y = groundAt(o.x, o.z) + 0.5;
-  for (let s = 0; s < n; s++) {
-    const size = o.kind === 'house' ? 0.25 + rand() * 0.35 : 0.12 + rand() * 0.2;
+  for (let s = 0; s < kind.debris; s++) {
+    const size = kind.size[0] + rand() * kind.size[1];
     spawnDebris(o.x + rand() - 0.5, y + rand(), o.z + rand() - 0.5, VX[c] * 0.6, 1 + rand() * 2, VZ[c] * 0.6, size, 14, o.colors[s % o.colors.length]);
   }
-  if (o.kind === 'house') { housesLost++; sfxBurst(0.6, 'lowpass', 700, 0.5); addShake(0.06); }
+  if (kind.counts) housesLost++;
+  if (kind.counts || o.kind === 'tower') { sfxBurst(0.6, 'lowpass', 700, 0.5); addShake(0.06); }
 }
 
 let villageTime = 0;
@@ -586,20 +616,19 @@ function updateVillage(dt, frame) {
       if (!o.alive) continue;
       const c = cellAt(o.x, o.z);
       if (c < 0) continue;
-      const d = D[c];
-      if (d > o.depth && Math.hypot(VX[c], VZ[c]) * d > o.flow) washAway(o, c);
+      const d = D[c], kind = KINDS[o.kind];
+      if (d > kind.depth && Math.hypot(VX[c], VZ[c]) * d > kind.flow) washAway(o, c);
     }
   }
-  // windmill
-  blades.rotation.z -= dt * 0.8;
-  // chimney smoke
-  for (const ch of chimneys) {
-    if (!ch.house.alive) continue;
-    ch.timer -= dt;
-    if (ch.timer > 0) continue;
-    ch.timer = 0.6 + rand() * 0.4;
+  for (const s of spinners) s.obj.rotation[s.axis] += dt * s.speed;
+  // smoke
+  for (const em of emitters) {
+    if (em.owner && !em.owner.alive) continue;
+    em.timer -= dt;
+    if (em.timer > 0) continue;
+    em.timer = (0.6 + rand() * 0.4) / Math.sqrt(em.size);
     const p = puffs[puffNext]; puffNext = (puffNext + 1) % SMOKE;
-    p.x = ch.pos.x; p.y = ch.pos.y; p.z = ch.pos.z; p.age = 0; p.life = 3 + rand();
+    p.x = em.pos.x; p.y = em.pos.y; p.z = em.pos.z; p.age = 0; p.life = 3 + rand(); p.size = em.size;
   }
   for (let n = 0; n < SMOKE; n++) {
     const p = puffs[n];
@@ -608,7 +637,7 @@ function updateVillage(dt, frame) {
     p.y += 0.45 * dt; p.x += 0.18 * dt; p.z -= 0.06 * dt;
     const k = p.age / p.life;
     dummy.position.set(p.x, p.y, p.z); dummy.rotation.set(k * 2, k * 3, 0);
-    dummy.scale.setScalar((0.1 + k * 0.35) * Math.sqrt(Math.max(0, 1 - k)) * 1.4);
+    dummy.scale.setScalar((0.1 + k * 0.35) * Math.sqrt(Math.max(0, 1 - k)) * 1.4 * p.size);
     dummy.updateMatrix();
     smokeMesh.setMatrixAt(n, dummy.matrix);
   }
@@ -919,7 +948,16 @@ function addShake(a) { shake = Math.min(0.8, shake + a); }
 const ui = {
   tools: document.getElementById('tools'), mine: document.getElementById('mine'), houses: document.getElementById('houses'), blocks: document.getElementById('blocks'), res: document.getElementById('res'),
   resbar: document.getElementById('resbar'), toast: document.getElementById('toast'), banner: document.getElementById('banner'),
+  maps: document.getElementById('maps'),
 };
+document.getElementById('place').textContent = MAP.place;
+document.getElementById('unit').textContent = MAP.unit;
+document.title = `Dam Destroyer · ${MAP.name}`;
+// Map switcher: picking another map reloads the page with ?map=<id>.
+ui.maps.innerHTML = MAP_LIST.map((m) =>
+  `<button class="map${m === MAP ? ' active' : ''}" data-map="${m.id}" title="${m.name}"${m === MAP ? ' aria-pressed="true"' : ''}>${m.short}</button>`).join('');
+ui.maps.addEventListener('click', (e) => { const id = e.target.closest('.map')?.dataset.map; if (id) switchMap(id); });
+const nextMap = () => MAP_LIST[(MAP_LIST.indexOf(MAP) + 1) % MAP_LIST.length].id;
 let current = 0, cooldown = 0, mouseDown = false, hover = null;
 const mouse = new THREE.Vector2(-2, -2), raycaster = new THREE.Raycaster();
 const unlocked = TOOLS.map((t) => t.unlock === 0);
@@ -975,11 +1013,12 @@ window.addEventListener('click', unlockAudio);
 document.getElementById('reset').addEventListener('click', () => location.reload());
 document.getElementById('help').textContent = IS_TOUCH
   ? 'Tap / hold the dam: use tool · Drag elsewhere: rotate · Two fingers: rotate + pinch zoom'
-  : 'Hold left mouse: use tool · Right drag: rotate · Middle drag: pan · Wheel: zoom · 1–4: tools · R: reset';
+  : 'Hold left mouse: use tool · Right drag: rotate · Middle drag: pan · Wheel: zoom · 1–4: tools · M: next map · R: reset';
 renderer.domElement.addEventListener('contextmenu', (e) => e.preventDefault());
 window.addEventListener('keydown', (e) => {
   if (e.key >= '1' && e.key <= String(TOOLS.length)) selectTool(+e.key - 1);
   if (e.key === 'r' || e.key === 'R') location.reload();
+  if (e.key === 'm' || e.key === 'M') switchMap(nextMap());
 });
 window.addEventListener('resize', () => {
   camera.aspect = window.innerWidth / window.innerHeight; camera.updateProjectionMatrix();
@@ -1055,13 +1094,13 @@ function tick() {
     const pct = Math.max(0, Math.min(100, (reservoirVolume() / V0) * 100));
     ui.blocks.textContent = destroyed;
     ui.mine.textContent = playerDestroyed;
-    ui.houses.textContent = houseSpots.length - housesLost;
+    ui.houses.textContent = buildingsTotal - housesLost;
     ui.res.textContent = pct.toFixed(0) + '%';
     ui.resbar.style.width = pct + '%';
     if (!won && pct < 15) {
       won = true;
       const m = Math.floor(elapsed / 60), s = Math.floor(elapsed % 60).toString().padStart(2, '0');
-      ui.banner.innerHTML = `The dam has fallen!<small>Reservoir drained in ${m}:${s} · ${destroyed} blocks destroyed · ${housesLost} houses flooded · press ↻ to play again</small>`;
+      ui.banner.innerHTML = `The dam has fallen!<small>Reservoir drained in ${m}:${s} · ${destroyed} blocks destroyed · ${housesLost} ${MAP.unit} flooded · press ↻ to play again or pick another map</small>`;
       ui.banner.hidden = false;
       setTimeout(() => { ui.banner.hidden = true; }, 7000);
     }
@@ -1098,4 +1137,4 @@ if (location.search.includes('simtest')) {
 tick();
 
 // Expose a few hooks for debugging in the console.
-window.dam = { applyDamage, afterRemoval, D, G, hp, get destroyed() { return destroyed; } };
+window.dam = { map: MAP.id, camera, controls, village, applyDamage, afterRemoval, D, G, hp, get destroyed() { return destroyed; } };
