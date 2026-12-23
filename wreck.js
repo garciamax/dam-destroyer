@@ -276,9 +276,10 @@ export function createWreckage({ scene, groundAt, cellAt, D, G, VX, VZ, sound = 
   const pos0 = new THREE.Vector3(), quat0 = new THREE.Quaternion(), scl0 = new THREE.Vector3(), vel = new THREE.Vector3();
 
   function chunkMesh(m, parent, spread) {
+    if (m.userData.trim) return; // frames and sills are lost when their wall breaks up
     const geo = m.geometry, W = m.matrixWorld;
     W.decompose(pos0, quat0, scl0);
-    const density = densityOf(m, parent.density), base = m.material.color ?? col1.setRGB(0.6, 0.6, 0.6);
+    const density = densityOf(m, parent.density), base = m.userData.shards ?? m.material.color ?? col1.setRGB(0.6, 0.6, 0.6);
     const tint = (k) => col1.copy(base).multiplyScalar(rnd(0.8, 1.05)).lerp(DUST, k);
     const life = () => rnd(40, 60);
 
@@ -569,7 +570,7 @@ export function createWreckage({ scene, groundAt, cellAt, D, G, VX, VZ, sound = 
     o.obj.updateMatrixWorld(true);
     const loose = [];
     o.obj.traverse((m) => {
-      if (!m.isMesh) return;
+      if (!m.isMesh || m.userData.trim) return;
       box1.setFromObject(m);
       const s = box1.getSize(v1);
       if (box1.min.y > o.basePos.y + o.height * 0.62 && s.x * s.y * s.z < 0.2) loose.push(m);
@@ -591,13 +592,13 @@ export function createWreckage({ scene, groundAt, cellAt, D, G, VX, VZ, sound = 
     if (o.level > 1) {
       o.smokeOff = true;
       for (const [name, m] of named(old)) {
-        if (left.has(name)) continue;
+        if ([...left.keys()].some((n) => n.startsWith(name))) continue; // still there, maybe in halves: 'roof' as 'roof1' and 'roof-1'
         const W = m.matrixWorld.clone();
         m.removeFromParent();
         W.decompose(m.position, m.quaternion, m.scale);
         scene.add(m);
         let density = o.density;
-        m.traverse((c) => { if (c.isMesh) density = densityOf(c, o.density); });
+        m.traverse((c) => { if (c.isMesh && !c.userData.trim) density = densityOf(c, o.density); });
         const b = addObject(m, density, rnd(40, 55));
         b.v.set(o.lean.x * rnd(0.3, 1.2), rnd(0, 0.8), o.lean.z * rnd(0.3, 1.2));
         b.w.set(rnd(-1, 1), rnd(-0.6, 0.6), rnd(-1, 1));
@@ -639,8 +640,15 @@ export function createWreckage({ scene, groundAt, cellAt, D, G, VX, VZ, sound = 
     }
 
     obj.updateMatrixWorld(true);
-    const meshes = [];
-    obj.traverse((m) => { if (m.isMesh && !m.userData.decal && !m.userData.debris) meshes.push(m); });
+    // Storeys standing on top of others (userData.block) drop in one piece and break up where they land.
+    const blocks = obj.children.filter((c) => c.userData.block);
+    for (const c of blocks) scene.attach(c);
+    const meshes = [], trim = [];
+    obj.traverse((m) => {
+      if (!m.isMesh || m.userData.decal || m.userData.debris) return;
+      if (!m.userData.trim) meshes.push(m);
+      else if (!m.parent.isMesh) trim.push(m); // trim on another mesh just stays with it
+    });
     const info = new Map(meshes.map((m) => {
       const bb = new THREE.Box3().setFromObject(m), c = bb.getCenter(new THREE.Vector3());
       m.matrixWorld.decompose(pos0, quat0, scl0);
@@ -682,6 +690,20 @@ export function createWreckage({ scene, groundAt, cellAt, D, G, VX, VZ, sound = 
       makeWalls(m, o, panels);
     }
 
+    // Trim rides on the wall panel nearest to it; without one it is simply gone.
+    for (const m of trim) {
+      box1.setFromObject(m).getCenter(v2);
+      let wall = null, best = Infinity;
+      for (const pn of panels) {
+        const l = pn.g.worldToLocal(v1.copy(v2)), h = pn.half;
+        const gap = Math.hypot(Math.max(0, Math.abs(l.x) - h.x), Math.max(0, Math.abs(l.y) - h.y), Math.max(0, Math.abs(l.z) - h.z));
+        if (gap < best) { best = gap; wall = pn.g; }
+      }
+      m.userData.own = true; // freed with the wall, or right here
+      if (wall) wall.attach(m);
+      else { m.removeFromParent(); m.geometry.dispose(); }
+    }
+
     // Doors, windows and cladding stay on the wall they are fixed to.
     for (const m of meshes) {
       const I = info.get(m);
@@ -710,6 +732,13 @@ export function createWreckage({ scene, groundAt, cellAt, D, G, VX, VZ, sound = 
         if (Math.hypot(l.x, l.z) < r + 0.15 && Math.abs(l.y) < H / 2 + 0.1) { g.attach(mm); used.add(mm); }
       }
       topple(g, dir, H, r, densityOf(m, o.density), rnd(0, 0.25), 0.2, H > 3 ? rnd(0.6, 1.0) : 1.5);
+    }
+
+    for (const c of blocks) {
+      const b = addObject(c, c.userData.density ?? o.density, rnd(45, 60));
+      b.delay = rnd(0.15, 0.3); b.shatterAt = rnd(2.5, 4);
+      b.v.set(dir.x * rnd(0.5, 1.2), 0, dir.z * rnd(0.5, 1.2));
+      b.w.set(dir.z, 0, -dir.x).multiplyScalar(rnd(0.3, 0.7));
     }
 
     // Everything else drops as a rigid piece: roofs, chimneys, beams, wheels...

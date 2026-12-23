@@ -10,9 +10,9 @@ export default {
   },
   flood: (p) => ({ kind: 'building', colors: [p.wallColor, p.roofColor], density: 1.2 }), // steel-clad
   build(p, k) {
-    const { g, walls } = houseShell(k, p, { door: false, windows: 0, chimney: false, wallMat: k.mat(p.wallColor), roofMat: k.mat(p.roofColor, { roughness: 0.6 }) });
+    const { g, walls } = houseShell(k, p, { cover: 'metal', door: false, windows: 0, chimney: false, wallMat: k.mat(p.wallColor, { pattern: 'corrugated' }), roofMat: k.mat(p.roofColor, { roughness: 0.6 }) });
     const width = Math.min(1.8, (p.depth / p.doors) * 0.8);
-    for (let n = 0; n < p.doors; n++) walls.fix('-x', ((n + 0.5) / p.doors - 0.5) * p.depth, 0.55, width, 1.1, k.mat(p.doorColor), { thick: 0.04 });
+    for (let n = 0; n < p.doors; n++) walls.fix('-x', ((n + 0.5) / p.doors - 0.5) * p.depth, 0.55, width, 1.1, k.mat(p.doorColor), { trim: 'roller' });
     return g;
   },
 };

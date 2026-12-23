@@ -18,7 +18,8 @@ function fingerprint(obj) {
       if (!Number.isFinite(v.x + v.y + v.z)) bad = true;
       h = (Math.imul(h, 31) + Math.round(v.x * 1e4) * 7 + Math.round(v.y * 1e4) * 13 + Math.round(v.z * 1e4)) | 0;
     }
-    out.push(m.material.color.getHexString());
+    out.push(m.material.color.getHexString(), m.material.userData.pattern);
+    for (const c of m.geometry.attributes.color?.array ?? []) h = (Math.imul(h, 31) + Math.round(c * 1e3)) | 0;
   });
   return { key: out.join() + h, bad };
 }
