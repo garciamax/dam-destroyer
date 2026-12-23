@@ -24,7 +24,9 @@
   .row { display: flex; gap: 6px; flex-wrap: wrap; }
   .row > * { flex: 1 1 auto; }
   #asset { width: 100%; font-weight: 700; }
-  #destroy { width: 100%; margin: 8px 0 12px; background: #a5352a; font-weight: 700; }
+  #main { margin: 8px 0 12px; }
+  #random { flex-grow: 0; }
+  #destroy { background: #a5352a; font-weight: 700; }
   #destroy:hover { background: #bd4335; }
   #levels button { flex: 1 1 0; padding: 7px 0; font-size: 12px; }
   #levels button.on { background: #f0b43c; color: #222; font-weight: 700; }
@@ -50,7 +52,7 @@
 <div id="panel">
   <h1>ASSET SANDBOX</h1>
   <select id="asset" aria-label="Asset"></select>
-  <button id="destroy">Destroy gradually</button>
+  <div id="main" class="row"><button id="random">Randomize</button><button id="destroy">Destroy gradually</button></div>
   <div id="error" role="alert" hidden></div>
   <details>
     <summary>Destruction: <span id="levelname"></span></summary>
@@ -66,7 +68,7 @@
     <summary>Shape</summary>
     <div id="presets" class="row"></div>
     <div id="params"></div>
-    <div class="row" style="margin-top:8px"><button id="random">Randomize</button><button id="defaults">Defaults</button></div>
+    <div class="row" style="margin-top:8px"><button id="defaults">Defaults</button></div>
   </details>
   <details>
     <summary>View</summary>
