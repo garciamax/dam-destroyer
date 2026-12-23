@@ -13,6 +13,10 @@ Pick a map with the switcher at the top of the HUD (or press **M** to cycle, or 
 
 Map definitions (terrain, colours, lighting, dam material and scenery) live in `maps.js`.
 
+## Assets
+Buildings are procedural and live in [`assets/`](assets/README.md), each with its own params and five destruction levels.
+Try them at `/assets/sandbox/`.
+
 Built with [Three.js](https://threejs.org/) — no build step. Voxel dam, shallow-water ("virtual pipes")
 simulation, erosion, water pressure, structural collapse and debris physics in `main.js`; buildings, towers and
 bridges fail in `wreck.js`: they lean under the flood's load, then their walls topple and shatter, roofs and

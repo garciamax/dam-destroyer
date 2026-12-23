@@ -12,7 +12,8 @@ import * as THREE from 'three';
 //   bed(z), center(z)   river bed height and river centre line
 //   paint(p, out)   terrain colour (sRGB) for a vertex, p = { x, z, h, dc, above, slope, res }
 //   dam             voxel colour + toughness
-//   build(k)        places the scenery through the helper kit `k` from main.js
+//   build(k)        places the scenery through the helper kit `k` from main.js; buildings come
+//                   from assets/ with k.spawn(id, params, x, z) (try params in assets/sandbox/)
 // ---------------------------------------------------------------------------
 
 export const smoothstep = (a, b, x) => { let t = (x - a) / (b - a); t = Math.max(0, Math.min(1, t)); return t * t * (3 - 2 * t); };
@@ -23,7 +24,15 @@ const C = {
   snow: col(0.95, 0.96, 0.98), yard: col(0.58, 0.58, 0.56), concrete: col(0.72, 0.71, 0.68), canal: col(0.36, 0.36, 0.34),
   asphalt: col(0.27, 0.27, 0.29), scrub: col(0.45, 0.5, 0.3),
 };
-const tmp = new THREE.Color();
+
+// A house of random size with colours from the given lists; `params` go to the house asset.
+function randomHouse(k, x, z, rot, walls, roofs, params = {}) {
+  const { rand } = k, pickOf = (list) => list[Math.floor(rand() * list.length)];
+  k.spawn('house', {
+    wallColor: pickOf(walls), roofColor: pickOf(roofs),
+    width: 1.2 + rand() * 0.4, depth: 1.4 + rand() * 0.6, height: 0.9 + rand() * 0.35, ...params,
+  }, x, z, { rot });
+}
 
 // ===========================================================================
 // Forest Village: the original valley with a cosy village and dense woods.
@@ -43,25 +52,6 @@ function vTerrain(x, z) {
   h += (Math.sin(x * 0.35 + z * 0.21) * 0.6 + Math.sin(x * 0.83 - z * 0.67) * 0.3 + Math.sin(z * 1.3 + x * 0.1) * 0.15) * rough;
   h += Math.sin(x * 2.1 + z * 1.7) * 0.03;
   return h;
-}
-
-function makeWindmill(k) {
-  const g = new THREE.Group(), blades = new THREE.Group();
-  g.add(new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.85, 4.4, 8), k.M.cream).translateY(1.0));
-  g.add(new THREE.Mesh(new THREE.ConeGeometry(0.8, 1.0, 8), k.mat(0xb5482f, { roughness: 0.7 })).translateY(3.7));
-  g.add(k.box(0.3, 0.5, 0.04, k.M.darkWood, 0, 0.05, 0.8)); // door
-  for (let n = 0; n < 4; n++) {
-    const arm = new THREE.Group();
-    arm.add(k.box(0.06, 2.3, 0.05, k.M.darkWood, 0, 1.15, 0));
-    arm.add(k.box(0.34, 1.7, 0.03, k.M.cream, 0.2, 1.35, 0));
-    arm.rotation.z = (n * Math.PI) / 2;
-    blades.add(arm);
-  }
-  blades.add(k.box(0.22, 0.22, 0.3, k.M.darkWood));
-  blades.position.set(0, 3.1, 0.75);
-  g.add(blades);
-  k.spin(blades, 'z', -0.8);
-  return k.withShadows(g);
 }
 
 const village = {
@@ -85,11 +75,11 @@ const village = {
     const spots = [[1, 6], [1, 9.6], [1, 13.4], [1, 17], [1, 20.6], [1, 24], [-1, 7.4], [-1, 10.8], [-1, 15.2], [-1, 18.8], [-1, 22.4]];
     for (const [side, z] of spots) {
       const x = vCenter(z) + side * (4.9 + rand() * 0.9);
-      k.house({ x, z, rot: (side > 0 ? Math.PI : 0) + (rand() - 0.5) * 0.3, walls, roofs }); // door faces the creek
+      randomHouse(k, x, z, (side > 0 ? Math.PI : 0) + (rand() - 0.5) * 0.3, walls, roofs); // door faces the creek
     }
     k.bridge(12.6, { deck: k.M.wood, post: k.M.darkWood });
     const wz = 15, wx = vCenter(wz) - 15.5;
-    k.place(makeWindmill(k), wx, wz, { rot: 0.5, r: 2.6 });
+    k.spawn('windmill', {}, wx, wz, { rot: 0.5, kind: null }); // up on the slope, out of reach
     k.trees({
       count: 340, maxSlope: 1.25, // a proper forest on the slopes
       ok: (x, z, h, dc) => !(z > 3.5 && dc > 2.3 && dc < 3.6) && !(h < vBed(z) + 1.5 && rand() < 0.35),
@@ -123,20 +113,6 @@ function mTerrain(x, z) {
   return h;
 }
 
-function makeWaterWheel(k) {
-  const wheel = new THREE.Group();
-  const wood = k.M.darkWood;
-  wheel.add(new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.1, 0.5, 8), wood).rotateZ(Math.PI / 2)); // axle along x
-  for (const s of [-0.16, 0.16]) wheel.add(new THREE.Mesh(new THREE.TorusGeometry(0.58, 0.04, 6, 16), wood).rotateY(Math.PI / 2).translateZ(s));
-  for (let n = 0; n < 8; n++) {
-    const a = (n / 8) * Math.PI * 2, p = k.box(0.36, 0.05, 0.28, k.M.wood);
-    p.position.set(0, Math.sin(a) * 0.5, Math.cos(a) * 0.5);
-    p.rotation.x = -a;
-    wheel.add(p);
-  }
-  return wheel;
-}
-
 const mountains = {
   id: 'mountains', name: 'Mountains', short: 'Mountains',
   place: 'Valley', unit: 'buildings',
@@ -159,36 +135,11 @@ const mountains = {
     const spots = [[1, 11], [1, 15.4], [1, 19.8], [1, 24.2], [-1, 12.8], [-1, 17.4], [-1, 22]];
     for (const [side, z] of spots) {
       const x = mCenter(z) + side * (4.4 + rand() * 1.2);
-      k.house({ x, z, rot: (side > 0 ? Math.PI : 0) + (rand() - 0.5) * 0.3, walls, roofs, roofPitch: 0.75, density: 0.65 }); // timber chalets
+      randomHouse(k, x, z, (side > 0 ? Math.PI : 0) + (rand() - 0.5) * 0.3, walls, roofs, { roofPitch: 0.75, walls: 'timber' }); // chalets
     }
-    // Sawmill on the creek with a turning water wheel.
-    {
-      const z = 7, x = mCenter(z) - 3.3;
-      const mill = k.makeHouse(1.6, 2.2, 1.1, k.mat(0x7a4b2a), k.mat(0x5b4a3e, { roughness: 0.7 }), { roofPitch: 0.6 });
-      const wheel = makeWaterWheel(k);
-      wheel.position.set(0.8 + 0.35, 0.45, 0.3);
-      mill.add(k.withShadows(wheel));
-      k.spin(wheel, 'x', 1.3);
-      const logs = new THREE.Group();
-      for (let n = 0; n < 5; n++) logs.add(new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, 1.4, 6), k.M.wood).rotateX(Math.PI / 2).translateX((n % 3) * 0.19 - 0.19).translateZ(-(n >= 3 ? 0.16 : 0)));
-      logs.position.set(-0.4, 0.1, 1.6);
-      mill.add(k.withShadows(logs));
-      k.place(mill, x, z, { kind: 'building', colors: [0x7a4b2a, 0x5b4a3e], density: 0.65 });
-      k.smoke(k.last, mill, mill.userData.chimney);
-    }
+    k.spawn('sawmill', {}, mCenter(7) - 3.3, 7); // on the creek, with a turning water wheel
     k.bridge(14, { deck: k.M.stone, post: k.M.stone });
-    // Chapel at the edge of the meadow.
-    {
-      const z = 21, x = mCenter(z) - (mHalfWidth(z) + 0.2);
-      const white = k.mat(0xf3efe6), slate = k.mat(0x3e4650, { roughness: 0.7 });
-      const chapel = k.makeHouse(1.5, 2.4, 1.4, white, slate, { chimney: false, roofPitch: 0.8 });
-      chapel.add(k.box(1.7, 1.6, 2.6, k.M.stone, 0, -0.75, 0)); // plinth on the slope
-      chapel.add(k.box(0.75, 2.8, 0.75, white, 0, 1.4, -1.2));
-      const spire = new THREE.Mesh(new THREE.ConeGeometry(0.55, 1.3, 4), slate);
-      spire.position.set(0, 3.45, -1.2); spire.rotation.y = Math.PI / 4;
-      chapel.add(spire);
-      k.place(k.withShadows(chapel), x, z, { kind: 'building', colors: [0xf3efe6, 0x3e4650] });
-    }
+    k.spawn('chapel', {}, mCenter(21) - (mHalfWidth(21) + 0.2), 21); // at the edge of the meadow
     k.rocks({ count: 60, color: 0xa3a19c, maxSlope: 1.1, ok: (x, z, h) => h < 15 && (z > 2.5 || h > 11.5) });
     k.trees({
       count: 230,
@@ -230,25 +181,6 @@ function fTerrain(x, z) {
   return h;
 }
 
-function makeHall(k, w, d, h) {
-  const g = new THREE.Group();
-  const wall = k.mat(0xb8afa0), roof = k.mat(0x6f767d, { roughness: 0.6 }), dark = k.mat(0x3d4247, { roughness: 0.5 });
-  const glass = k.mat(0x9fc6d8, { roughness: 0.2, metalness: 0.3, emissive: 0x1a3040 });
-  g.add(k.box(w, h + 0.5, d, wall, 0, (h - 0.5) / 2, 0));
-  const teeth = 4, L = d / teeth, th = 0.9; // sawtooth roof with north lights
-  for (let n = 0; n < teeth; n++) {
-    const zc = -d / 2 + L * (n + 0.5);
-    const geo = new THREE.ExtrudeGeometry(new THREE.Shape([new THREE.Vector2(-L / 2, 0), new THREE.Vector2(L / 2, 0), new THREE.Vector2(L / 2, th)]), { depth: w, bevelEnabled: false });
-    geo.rotateY(-Math.PI / 2);
-    geo.translate(w / 2, h, zc);
-    g.add(new THREE.Mesh(geo, roof));
-    g.add(k.box(w * 0.92, th * 0.7, 0.04, glass, 0, h + th * 0.45, zc + L / 2 + 0.02));
-  }
-  for (const s of [-1, 1]) g.add(k.box(0.04, 1.4, 1.5, dark, w / 2 + 0.01, 0.7, s * d * 0.25)); // roller doors
-  for (let n = 0; n < 6; n++) g.add(k.box(w * 0.14, 0.35, 0.04, glass, -w / 2 + w * (n + 0.5) / 6, h * 0.7, d / 2 + 0.01));
-  return k.withShadows(g);
-}
-
 function makeStack(k, H) {
   const g = new THREE.Group(), conc = k.mat(0xc9c4bb), red = k.mat(0xb03a2e);
   const r0 = 0.5, r1 = 0.3, rAt = (y) => r0 + (r1 - r0) * (y / H);
@@ -270,15 +202,6 @@ function makeTank(k, r, h) {
   g.add(dome);
   g.add(k.box(0.06, h, 0.3, k.mat(0x555a60), r + 0.03, h / 2, 0)); // ladder
   g.add(new THREE.Mesh(new THREE.CylinderGeometry(r + 0.02, r + 0.02, 0.22, 20), k.mat(0x2f6fa8)).translateY(h * 0.6)); // stripe
-  return k.withShadows(g);
-}
-
-function makeOffice(k) {
-  const g = new THREE.Group(), wall = k.mat(0xe4ddd0), glass = k.mat(0x9fc6d8, { roughness: 0.2, metalness: 0.3, emissive: 0x1a3040 });
-  g.add(k.box(2.2, 2.3, 2.6, wall, 0, 0.9, 0));
-  g.add(k.box(2.35, 0.12, 2.75, k.mat(0x6f767d), 0, 2.1, 0));
-  for (const y of [0.55, 1.45]) g.add(k.box(0.04, 0.45, 2.2, glass, 1.11, y, 0));
-  g.add(k.box(0.5, 0.3, 0.5, k.mat(0x8c9197), -0.4, 2.3, 0.6)); // rooftop unit
   return k.withShadows(g);
 }
 
@@ -308,18 +231,16 @@ const factory = {
   build(k) {
     const { rand } = k;
     // Main hall with two smokestacks behind it.
-    k.place(makeHall(k, 4.5, 7, 2.4), -7, 12.5, { kind: 'building', colors: [0xb8afa0, 0x6f767d], density: 2.4 });
+    k.spawn('hall', {}, -7, 12.5);
     for (const [z, H] of [[10, 7.5], [14.6, 6]]) {
       const s = makeStack(k, H);
       k.place(s, -10.6, z, { kind: 'tower', colors: [0xc9c4bb, 0xb03a2e] });
       k.smoke(k.last, s, s.userData.top, 1.9);
     }
-    k.place(makeOffice(k), -6.4, 19.6, { kind: 'building', colors: [0xe4ddd0, 0x6f767d], density: 2.4 });
+    k.spawn('office', {}, -6.4, 19.6);
     // Empty steel tanks tear off their footings in one piece and float.
     for (const [x, z] of [[6.2, 6.8], [8.6, 6.8], [7.4, 9.1]]) k.place(makeTank(k, 1.0, 1.9), x, z, { kind: 'building', colors: [0xd8dde0], shatter: false, density: 0.35 });
-    const wh = k.makeHouse(3, 5, 1.5, k.mat(0x8d9aa6), k.mat(0x5b6670, { roughness: 0.6 }), { chimney: false, windows: false, roofPitch: 0.25 });
-    wh.add(k.box(0.04, 1.1, 1.8, k.mat(0x3d4247), -1.51, 0.55, 0)); // loading door
-    k.place(wh, 9.6, 12.9, { kind: 'building', rot: -Math.PI / 2, colors: [0x8d9aa6, 0x5b6670], r: 2.6, density: 1.2 }); // steel-clad
+    k.spawn('warehouse', {}, 9.6, 12.9, { rot: -Math.PI / 2 });
     // Shipping containers, some stacked: they float off first.
     const cColors = [0xc0392b, 0x2e86c1, 0x27ae60, 0xd68910, 0x7d3c98, 0x566573];
     const cMats = cColors.map((c) => k.mat(c, { roughness: 0.7 }));

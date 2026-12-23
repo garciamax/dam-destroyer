@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { MAPS, MAP_LIST, smoothstep } from './maps.js';
-import { createWreckage } from './wreck.js';
+import { createWreckage, KINDS } from './wreck.js';
+import { createAsset, createKit, setDamage, eachEffect, clearance, mulberry32 } from './assets/index.js';
 
 // ---------------------------------------------------------------------------
 // World constants
@@ -388,9 +389,6 @@ function updateWaterMesh(normals) {
 // Scenery: each map places houses, trees, bridges, boats, smoke and so on through
 // the kit below. Anything registered with a `kind` gets washed away by the flood.
 // ---------------------------------------------------------------------------
-function mulberry32(a) {
-  return () => { a = (a + 0x6d2b79f5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
-}
 const rand = mulberry32(7);
 function groundAt(x, z) {
   const fx = Math.min(N - 1.001, Math.max(0, (x + HALF) / VS - 0.5)), fz = Math.min(N - 1.001, Math.max(0, (z + HALF) / VS - 0.5));
@@ -402,17 +400,6 @@ const cellAt = (x, z) => {
   return i < 0 || j < 0 || i >= N || j >= N ? -1 : j * N + i;
 };
 
-// How much water (depth, depth x speed) each kind of object withstands, and how it breaks up.
-// Structures (see wreck.js) build up stress at these loads and then collapse: `shatter` ones are
-// taken apart into walls, roof and parts, the others tip over in one piece. `density` (water = 1)
-// is the fallback for parts whose material has none: below 1 floats, above sinks.
-const KINDS = {
-  building: { depth: 0.4,  flow: 0.9,  shatter: true,  density: 1.8, counts: true },
-  tower:    { depth: 0.6,  flow: 1.4,  shatter: true,  density: 2.4 },
-  bridge:   { depth: 0.3,  flow: 0.5,  shatter: true,  density: 0.7 },
-  small:    { depth: 0.25, flow: 0.45, shatter: false, density: 0.45 },
-  tree:     { depth: 0.3,  flow: 0.6,  debris: 4,  size: [0.12, 0.2] },
-};
 const village = [];  // things the flood can wash away
 const blockers = []; // [x, z, radius] kept clear of trees and rocks
 const spinners = []; // windmill blades, water wheels
@@ -421,39 +408,12 @@ const boats = [];
 let housesLost = 0;
 const mat = (color, extra = {}) => new THREE.MeshStandardMaterial({ color, roughness: 0.85, ...extra });
 const M = {
-  wood: mat(0x8a5c36), darkWood: mat(0x4e3420), stone: mat(0x9a948a), cream: mat(0xf1e6cf), concrete: mat(0xb4b0a8),
-  window: mat(0xffe3a0, { emissive: 0x7a5418, roughness: 0.4 }),
+  wood: mat(0x8a5c36), darkWood: mat(0x4e3420), stone: mat(0x9a948a), concrete: mat(0xb4b0a8),
 };
-for (const [m, d] of [[M.wood, 0.6], [M.darkWood, 0.65], [M.stone, 2.4], [M.concrete, 2.4], [M.window, 2.5]]) m.userData.density = d;
+for (const [m, d] of [[M.wood, 0.6], [M.darkWood, 0.65], [M.stone, 2.4], [M.concrete, 2.4]]) m.userData.density = d;
 
 function withShadows(o) { o.traverse((m) => { if (m.isMesh) { m.castShadow = true; m.receiveShadow = true; } }); return o; }
 function box(w, h, d, material, x = 0, y = 0, z = 0) { const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), material); m.position.set(x, y, z); return m; }
-
-// A house with its ridge along local z and its front door facing local +x.
-function makeHouse(bx, bz, h, wallMat, roofMat, { chimney = true, windows = true, roofPitch = 0.55 } = {}) {
-  const g = new THREE.Group();
-  g.add(box(bx, h + 0.5, bz, wallMat, 0, (h - 0.5) / 2, 0)); // extends below ground for slopes
-  const rh = bx * roofPitch, o = 0.14;
-  const shape = new THREE.Shape([new THREE.Vector2(-bx / 2 - o, 0), new THREE.Vector2(bx / 2 + o, 0), new THREE.Vector2(0, rh)]);
-  const roofGeo = new THREE.ExtrudeGeometry(shape, { depth: bz + 2 * o, bevelEnabled: false });
-  roofGeo.translate(0, h, -(bz + 2 * o) / 2);
-  const roof = new THREE.Mesh(roofGeo, roofMat);
-  roof.userData.density = 0.7; // timber roof frame: floats off when it survives the fall
-  g.add(roof);
-  if (chimney) g.add(box(0.2, 0.7, 0.2, M.stone, -bx * 0.22, h + rh * 0.55, bz * 0.25));
-  if (windows) {
-    g.add(box(0.03, 0.6, 0.34, M.darkWood, bx / 2 + 0.01, 0.3, 0)); // door
-    for (const s of [-1, 1]) {
-      g.add(box(0.03, 0.28, 0.28, M.window, bx / 2 + 0.01, h * 0.58, s * bz * 0.3));
-      g.add(box(0.28, 0.28, 0.03, M.window, 0, h * 0.58, s * (bz / 2 + 0.01)));
-    }
-  }
-  g.userData.chimney = new THREE.Vector3(-bx * 0.22, h + rh * 0.55 + 0.4, bz * 0.25);
-  return withShadows(g);
-}
-
-const matCache = new Map();
-const cachedMat = (c, extra) => { const key = c + JSON.stringify(extra); if (!matCache.has(key)) matCache.set(key, mat(c, extra)); return matCache.get(key); };
 
 // Instanced trees: pines and round trees.
 const treeGeoTrunk = new THREE.CylinderGeometry(0.07, 0.1, 1, 6);
@@ -533,8 +493,29 @@ function makeBoat(color, scale = 1) {
 }
 
 // The kit each map's build() works with.
+const assetKit = createKit(); // materials shared by all buildings on the map
 const kit = {
-  rand, groundAt, mat, box, M, withShadows, makeHouse, last: null,
+  rand, groundAt, mat, box, M, withShadows, last: null,
+  // Builds an asset from assets/ and puts it on the ground, wired up for the flood, smoke and
+  // turning parts. Options are those of place(); `kind: null` keeps the flood away from it.
+  spawn(id, params, x, z, opts = {}) {
+    const seeded = { damageSeed: Math.floor(Math.abs(Math.sin(x * 12.9898 + z * 78.233)) * 9999), ...params }; // no two break alike
+    const obj = createAsset(id, seeded, assetKit), { clear, ...flood } = obj.userData.flood;
+    if (params.damage === 4) flood.kind = null; // already a ruin: nothing left for the flood
+    const o = kit.place(obj, x, z, { r: clearance(obj), ...flood, ...opts });
+    const wire = () => eachEffect(obj, {
+      spin: (part, { axis, speed }) => spinners.push({ obj: part, axis, speed, owner: o }),
+      smoke: (part, { at, size }) => { if (!emitters.some((e) => e.owner === o && o)) kit.smoke(o, part, at, size); },
+    });
+    wire();
+    if (o) o.rebuild = (level) => {
+      for (let n = spinners.length - 1; n >= 0; n--) if (spinners[n].owner === o) spinners.splice(n, 1);
+      const old = setDamage(obj, level, assetKit);
+      wire();
+      return old;
+    };
+    return o;
+  },
   // Adds an object at ground level. With `kind` the flood can wash it away; `r` keeps trees clear of it.
   // `density` and `shatter` override the kind's defaults (see KINDS).
   place(obj, x, z, { rot = 0, kind = null, colors = [0x888888], r = 1.9, density, shatter } = {}) {
@@ -550,13 +531,6 @@ const kit = {
       kit.last = o;
     }
     return kit.last;
-  },
-  house({ x, z, rot, walls, roofs, roofPitch, density }) {
-    const w = walls[Math.floor(rand() * walls.length)], r = roofs[Math.floor(rand() * roofs.length)];
-    const house = makeHouse(1.2 + rand() * 0.4, 1.4 + rand() * 0.6, 0.9 + rand() * 0.35, cachedMat(w), cachedMat(r, { roughness: 0.7 }), { roofPitch });
-    const o = kit.place(house, x, z, { rot, kind: 'building', colors: [w, r, w], density });
-    kit.smoke(o, house, house.userData.chimney);
-    return o;
   },
   // Footbridge across the creek at z.
   bridge(z, { deck = M.wood, post = M.darkWood, rail = deck } = {}) {

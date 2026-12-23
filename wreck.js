@@ -6,10 +6,13 @@ import { ConvexGeometry } from 'three/addons/geometries/ConvexGeometry.js';
 //
 // 1. Stress: water depth x speed around a structure's footprint loads it up over
 //    time. It leans downstream, shudders, sheds plaster and loose parts (chimneys).
+//    Buildings from assets/ also step through their destruction levels on the way:
+//    cracked, damaged, ruined. Parts that the next level no longer has fall off.
 // 2. Collapse: the structure is taken apart into what it is made of. Solid wall
 //    blocks become four wall panels that topple from their base edge (the upstream
 //    wall caves in first, the others fall outward), roofs and other parts drop as
-//    rigid bodies, tall stacks topple and snap. The foundation slab stays behind.
+//    rigid bodies, tall stacks topple and snap. The foundation slab stays behind
+//    (for assets: their last level, wall stumps in a heap of rubble).
 // 3. Break-up: panels shatter into irregular chunks when they hit the ground, roofs
 //    and slabs shatter on a hard landing, cylinders break into drums.
 // 4. Afterlife: every piece is a cheap rigid body (gravity, terrain contact with
@@ -29,6 +32,21 @@ const e1 = new THREE.Euler();
 const box1 = new THREE.Box3();
 const col1 = new THREE.Color();
 const DUST = new THREE.Color(0xb3a58f), SPRAY = new THREE.Color(0xf2f7fb);
+
+// How much water (depth, depth x speed) each kind of object withstands, and how it breaks up.
+// Structures build up stress at these loads and then collapse: `shatter` ones are taken apart
+// into walls, roof and parts, the others tip over in one piece. `density` (water = 1) is the
+// fallback for parts whose material has none: below 1 floats, above sinks.
+export const KINDS = {
+  building: { depth: 0.4,  flow: 0.9,  shatter: true,  density: 1.8, counts: true },
+  tower:    { depth: 0.6,  flow: 1.4,  shatter: true,  density: 2.4 },
+  bridge:   { depth: 0.3,  flow: 0.5,  shatter: true,  density: 0.7 },
+  small:    { depth: 0.25, flow: 0.45, shatter: false, density: 0.45 },
+  tree:     { depth: 0.3,  flow: 0.6,  debris: 4,  size: [0.12, 0.2] },
+};
+const LEVEL_AT = [0.25, 0.5, 0.78]; // stress at which a building reaches destruction level 1, 2 and 3
+const RUIN = 4;                     // the level left behind by a collapse
+const FASTEST = 0.5, FLATTENED = 1.3; // most stress per second for those buildings, in a flood and in a wall of water, so every level shows
 
 const densityOf = (m, fallback) => m.userData.density ?? m.material.userData?.density ?? fallback;
 
@@ -267,11 +285,12 @@ export function createWreckage({ scene, groundAt, cellAt, D, G, VX, VZ, sound = 
     const plank = density < 1, shape = plank ? 'plank' : 'rock';
     const spots = [];
 
-    if (geo.type === 'BoxGeometry') {
+    const panel = m.userData.panel; // broken wall or roof sheet: a box with holes and a ragged edge
+    if (geo.type === 'BoxGeometry' || panel) {
       // Split the block again and again at random places, biggest piece first. Masonry: each piece
       // picks the size it stops at, so a few large wall sections survive among the rubble.
       // Timber: split into narrow boards along the grain, and across it only when very long.
-      const P = geo.parameters, S = [scl0.x, scl0.y, scl0.z];
+      const P = panel ? { width: panel.L, height: panel.H, depth: panel.T } : geo.parameters, S = [scl0.x, scl0.y, scl0.z];
       const queue = [[[-P.width / 2, -P.height / 2, -P.depth / 2], [P.width / 2, P.height / 2, P.depth / 2], 0.45]];
       const pieces = [];
       const stopSize = () => (Math.random() < 0.12 ? rnd(0.8, 1.1) : rnd(0.26, 0.5));
@@ -290,6 +309,7 @@ export function createWreckage({ scene, groundAt, cellAt, D, G, VX, VZ, sound = 
         queue.push([lo, hi1, stopSize()], [lo2, hi, stopSize()]);
       }
       for (const [lo, hi] of pieces) {
+        if (panel && !panel.inside((lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2)) continue; // already gone
         const c = v3.set((lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, (lo[2] + hi[2]) / 2).applyMatrix4(W);
         if (c.y < groundAt(c.x, c.z) - 0.05) continue; // part that was below ground
         const h = v2.set((hi[0] - lo[0]) * S[0], (hi[1] - lo[1]) * S[1], (hi[2] - lo[2]) * S[2]).multiplyScalar(0.5);
@@ -482,11 +502,16 @@ export function createWreckage({ scene, groundAt, cellAt, D, G, VX, VZ, sound = 
   }
 
   // --- structures ------------------------------------------------------------------------------------
+  // `o.rebuild(level)`, if present, swaps o.obj's parts for those of a destruction level and
+  // returns the old ones (see setDamage in assets/).
+  const SHED_AT = [0.3, 0.55, 0.8];
   function add(o, kind) {
     o.kindCfg = kind;
     o.shatter ??= kind.shatter;
     o.density ??= kind.density;
-    o.stress = 0; o.shed = 0;
+    o.shed = 0; o.level = o.obj.userData.asset?.params.damage ?? 0;
+    o.stress = o.level && o.level < RUIN ? LEVEL_AT[o.level - 1] : 0; // placed already damaged: less left to break
+    while (o.shed < 3 && o.stress > SHED_AT[o.shed]) o.shed++;
     o.basePos = o.obj.position.clone(); o.baseQuat = o.obj.quaternion.clone();
     const bb = new THREE.Box3().setFromObject(o.obj);
     o.height = bb.max.y - o.basePos.y;
@@ -515,8 +540,10 @@ export function createWreckage({ scene, groundAt, cellAt, D, G, VX, VZ, sound = 
       if (rate === 0 && o.stress === 0) continue;
       const fl = Math.hypot(fx, fz);
       if (fl > 1e-3) o.lean.lerp(v1.set(fx / fl, 0, fz / fl), Math.min(1, dt * 2)).normalize();
-      o.stress = instant ? 1 : o.stress + rate * dt;
-      while (o.shed < 3 && o.stress > [0.3, 0.55, 0.8][o.shed]) shed(o, o.shed++);
+      if (o.rebuild) o.stress = Math.min(1, o.stress + (instant ? FLATTENED : Math.min(FASTEST, rate)) * dt);
+      else o.stress = instant ? 1 : o.stress + rate * dt;
+      while (o.shed < 3 && o.stress > SHED_AT[o.shed]) shed(o, o.shed++);
+      while (o.rebuild && o.stress < 1 && o.level < LEVEL_AT.length && o.stress > LEVEL_AT[o.level]) advance(o);
       if (o.stress >= 1) { collapse(o); continue; }
       // Lean downstream, sink a little and shudder while the water pounds it.
       const tilt = 0.1 * o.stress ** 1.5 + (rate > 0 ? Math.sin(time * 23 + o.x * 7) * 0.005 * o.stress : 0);
@@ -538,7 +565,7 @@ export function createWreckage({ scene, groundAt, cellAt, D, G, VX, VZ, sound = 
       addTile(p, q2.setFromEuler(e1.set(rnd(0, 6), rnd(0, 6), rnd(0, 6))), v1.set(rnd(0.04, 0.09), rnd(0.03, 0.06), rnd(0.04, 0.08)),
         color, 2, rnd(8, 14), vel.set(o.lean.x * rnd(0.3, 1.2), rnd(0.2, 1), o.lean.z * rnd(0.3, 1.2)));
     }
-    if (stage !== 1 || !o.shatter) return;
+    if (stage !== 1 || !o.shatter || o.rebuild) return; // advance() drops the parts of rebuildable ones
     o.obj.updateMatrixWorld(true);
     const loose = [];
     o.obj.traverse((m) => {
@@ -554,6 +581,45 @@ export function createWreckage({ scene, groundAt, cellAt, D, G, VX, VZ, sound = 
       b.v.set(o.lean.x * rnd(0.8, 1.6), rnd(0.5, 1.2), o.lean.z * rnd(0.8, 1.6));
       b.w.set(rnd(-3, 3), rnd(-3, 3), rnd(-3, 3));
       b.shatterAt = rnd(3, 6);
+    }
+  }
+
+  // Next destruction level. Parts that are missing from it (chimney, roof, blades) come down for real.
+  function advance(o) {
+    const named = (list) => { const out = new Map(); for (const c of list) c.traverse((m) => { if (m.userData.part) out.set(m.userData.part, m); }); return out; };
+    const old = o.rebuild(++o.level), left = named(o.obj.children);
+    if (o.level > 1) {
+      o.smokeOff = true;
+      for (const [name, m] of named(old)) {
+        if (left.has(name)) continue;
+        const W = m.matrixWorld.clone();
+        m.removeFromParent();
+        W.decompose(m.position, m.quaternion, m.scale);
+        scene.add(m);
+        let density = o.density;
+        m.traverse((c) => { if (c.isMesh) density = densityOf(c, o.density); });
+        const b = addObject(m, density, rnd(40, 55));
+        b.v.set(o.lean.x * rnd(0.3, 1.2), rnd(0, 0.8), o.lean.z * rnd(0.3, 1.2));
+        b.w.set(rnd(-1, 1), rnd(-0.6, 0.6), rnd(-1, 1));
+        b.shatterAt = rnd(1.5, 4);
+      }
+      dust(o.x, groundAt(o.x, o.z) + o.height * 0.3, o.z, 3 + o.level * 2, Math.min(1.8, 0.6 + o.reach * 0.6), false);
+      impactSound(o.level * 2, o.reach);
+    }
+    discard(old);
+  }
+
+  // Free the geometry of parts that are gone for good, except what has become wreckage.
+  function discard(list) {
+    for (const c of list) if (c.parent !== scene) c.traverse((m) => { if (m.isMesh) m.geometry.dispose(); });
+  }
+
+  const heaps = []; // rubble growing out of the dust of a collapse
+  function updateHeaps(dt) {
+    for (let n = heaps.length - 1; n >= 0; n--) {
+      const m = heaps[n];
+      m.scale.y = Math.min(1, m.scale.y + dt / 1.5);
+      if (m.scale.y >= 1) heaps.splice(n, 1);
     }
   }
 
@@ -574,7 +640,7 @@ export function createWreckage({ scene, groundAt, cellAt, D, G, VX, VZ, sound = 
 
     obj.updateMatrixWorld(true);
     const meshes = [];
-    obj.traverse((m) => { if (m.isMesh) meshes.push(m); });
+    obj.traverse((m) => { if (m.isMesh && !m.userData.decal && !m.userData.debris) meshes.push(m); });
     const info = new Map(meshes.map((m) => {
       const bb = new THREE.Box3().setFromObject(m), c = bb.getCenter(new THREE.Vector3());
       m.matrixWorld.decompose(pos0, quat0, scl0);
@@ -593,8 +659,22 @@ export function createWreckage({ scene, groundAt, cellAt, D, G, VX, VZ, sound = 
       if (bb.max.y < groundAt(c.x, c.z) + 0.45) used.add(m);
     }
 
-    // Solid wall blocks become four wall panels and a floor slab.
+    // Walls that are already broken into sheets topple as they are.
     const panels = [];
+    for (const m of meshes) {
+      if (used.has(m) || !m.userData.wall) continue;
+      used.add(m);
+      m.matrixWorld.decompose(pos0, quat0, scl0);
+      const { L, H, T } = m.userData.panel, g = new THREE.Group(), density = densityOf(m, o.density);
+      g.position.copy(pos0); g.quaternion.copy(quat0);
+      scene.add(g); g.updateMatrixWorld(true);
+      g.attach(m);
+      m.userData.density = density;
+      const n = new THREE.Vector3(0, 0, 1).applyQuaternion(quat0).setY(0).normalize();
+      panels.push({ g, n, t: T, density, axis: 2, half: new THREE.Vector3(L / 2, H / 2, T / 2), top: pos0.y + H / 2 });
+    }
+
+    // Solid wall blocks become four wall panels and a floor slab.
     for (const m of meshes) {
       const I = info.get(m);
       if (used.has(m) || !I.dims || I.sorted[1] < 0.7 || I.sorted[2] < 0.3) continue;
@@ -656,8 +736,12 @@ export function createWreckage({ scene, groundAt, cellAt, D, G, VX, VZ, sound = 
       topple(pn.g, fall, pn.half.y * 2, pn.t / 2, pn.density, delay, omega, 1.5);
     }
 
-    // Whatever is left (foundations) settles back level.
+    // Whatever is left (foundations) settles back level. Assets leave their own ruin behind.
     obj.position.copy(o.basePos); obj.quaternion.copy(o.baseQuat);
+    if (o.rebuild) {
+      discard(o.rebuild(o.level = RUIN));
+      obj.traverse((m) => { if (m.userData.debris) { m.scale.y = 0.05; heaps.push(m); } });
+    }
   }
 
   function makeWalls(m, o, panels) {
@@ -671,7 +755,7 @@ export function createWreckage({ scene, groundAt, cellAt, D, G, VX, VZ, sound = 
       return;
     }
     m.parent.remove(m);
-    if (-H / 2 < gl + 0.05) { // floor slab left behind on the ground, level again
+    if (!o.rebuild && -H / 2 < gl + 0.05) { // floor slab left behind on the ground, level again
       const y0 = Math.max(-H / 2, gl - 0.35), y1 = gl + 0.1;
       const slab = new THREE.Mesh(new THREE.BoxGeometry(W, y1 - y0, Dp), mat);
       slab.receiveShadow = true;
@@ -714,6 +798,7 @@ export function createWreckage({ scene, groundAt, cellAt, D, G, VX, VZ, sound = 
     update(dt) {
       time += dt;
       updateStructures(dt);
+      updateHeaps(dt);
       updateBodies(dt);
       updateDust(dt);
     },
