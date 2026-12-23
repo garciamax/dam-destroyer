@@ -1,5 +1,29 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { resolveParams } from './params.js';
+
+// Trim comes as many small boxes: make one mesh per parent and tag, their colours painted on the vertices.
+// Patterned trim keeps its own material.
+function mergeTrim(obj, paint) {
+  const groups = new Map();
+  obj.traverse((m) => {
+    if (!m.userData.trim || m.userData.own || m.material.userData.pattern) return; // own: complete as it is
+    const key = [m.parent.uuid, m.userData.trim].join();
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(m);
+  });
+  for (const list of groups.values()) {
+    const geos = list.map((m) => {
+      m.updateMatrix();
+      const geo = m.geometry.applyMatrix4(m.matrix), c = m.material.color, n = geo.attributes.position.count;
+      return geo.setAttribute('color', new THREE.Float32BufferAttribute(Array.from({ length: n }, () => [c.r, c.g, c.b]).flat(), 3));
+    });
+    const merged = new THREE.Mesh(mergeGeometries(geos), paint);
+    Object.assign(merged.userData, list[0].userData);
+    list[0].parent.add(merged);
+    for (const m of list) { m.removeFromParent(); m.geometry.dispose(); }
+  }
+}
 
 // Build one asset definition with (partial) params. Returns a THREE.Group standing on y = 0.
 //
@@ -11,12 +35,13 @@ import { resolveParams } from './params.js';
 export function build(asset, params, k) {
   const p = resolveParams(asset, params);
   const obj = asset.build(p, k);
+  mergeTrim(obj, k.M.paint);
   obj.name = asset.id;
   obj.userData.asset = { id: asset.id, params: p };
   obj.userData.flood = asset.flood(p);
   obj.traverse((m) => {
     if (!m.isMesh) return;
-    m.castShadow = !m.userData.decal;
+    m.castShadow = !(m.userData.decal || m.userData.flat); // flat: too shallow to be worth a shadow draw call
     m.receiveShadow = true;
   });
   return obj;

@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { num, int, color, damageParams } from './params.js';
-import { damageOf, roundTower, rubble } from './parts.js';
+import { damageOf, roundTower, darker, rubble } from './parts.js';
 
 export default {
   id: 'windmill', name: 'Windmill',
@@ -14,13 +14,18 @@ export default {
   flood: (p) => ({ kind: 'tower', colors: [p.wallColor, p.roofColor], clear: p.bladeLength + 0.3 }),
   build(p, k) {
     const g = new THREE.Group(), dmg = damageOf(p), { level } = dmg, H = p.height, L = p.bladeLength;
-    const wall = k.mat(p.wallColor), roof = k.mat(p.roofColor, { roughness: 0.7 });
+    const wall = k.mat(p.wallColor, { pattern: 'plaster' }), roof = k.mat(p.roofColor, { roughness: 0.7 });
     roundTower(g, k, dmg, { rTop: p.topRadius, rBottom: p.baseRadius, h: H, sides: p.sides, sunk: 1.2, mat: wall });
     if (level < 3) g.add(k.box(0.3, 0.5, 0.04, level < 2 ? k.M.darkWood : k.M.hole, 0, 0.05, p.baseRadius - 0.05)); // door
     if (level < 3) {
       const cap = k.cone(p.topRadius + 0.25, p.capHeight, p.sides, roof, 0, H + p.capHeight / 2, 0);
       if (level === 2) cap.rotation.z = 0.12;
       cap.userData.part = 'cap';
+      const top = p.capHeight / 2, wood = k.M.darkWood.color;
+      k.painter()
+        .drum(darker(roof, 0.65), 0, -top - 0.05, -top + 0.035, 0, p.topRadius + 0.29, p.sides) // eaves ring
+        .drum(wood, 0, top - 0.12, top + 0.08, 0, 0.035).drum(wood, 0, top + 0.06, top + 0.15, 0, 0.065) // finial
+        .on(cap);
       g.add(cap);
       const rotor = new THREE.Group();
       for (let n = 0; n < p.blades; n++) {

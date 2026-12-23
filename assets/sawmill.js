@@ -39,7 +39,7 @@ export default {
   },
   flood: (p) => ({ kind: 'building', colors: [p.wallColor, p.roofColor], density: 0.65, clear: Math.max(1.9, p.depth * 0.75) }),
   build(p, k) {
-    const { g, dmg } = houseShell(k, p, { timber: true, wallMat: k.mat(p.wallColor), roofMat: k.mat(p.roofColor, { roughness: 0.7 }) });
+    const { g, dmg } = houseShell(k, p, { timber: true, cover: 'shingles', wallMat: k.mat(p.wallColor, { pattern: 'planks' }), roofMat: k.mat(p.roofColor, { roughness: 0.7 }) });
     if (dmg.level < 4) {
       const wheel = waterWheel(k, dmg, p.wheelRadius, p.paddles);
       wheel.position.set(p.width / 2 + 0.35, p.wheelRadius - 0.13, 0.3);
