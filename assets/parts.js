@@ -23,6 +23,7 @@ import { roughen } from './kit.js';
 //   userData.wall    this panel is a standing wall, so it topples
 //   userData.trim    frames, sills, shutters, tiles and the like: they only ride along with a wall or their parent mesh
 //   userData.shards  colour of the pieces it breaks into, if not that of its material
+//   userData.rim     broken round tower: height left at each corner; topples if it stands on the ground
 //   userData.decal / debris   surface marks and loose rubble, never turned into wreckage
 // ---------------------------------------------------------------------------
 export function damageOf(p) {
@@ -311,8 +312,44 @@ export function beam(k, a, b, size = 0.07) {
   return m;
 }
 
+export const around = (a, r, y = 0) => V(Math.sin(a) * r, y, Math.cos(a) * r); // a = 90 degrees is the front, +x
+
+// `turn` around a point instead of the origin.
+export const about = (at, turn) => new THREE.Matrix4().makeTranslation(at.x, at.y, at.z).multiply(turn).multiply(new THREE.Matrix4().makeTranslation(-at.x, -at.y, -at.z));
+
+// A straight bar from a to b.
+export function strut(k, a, b, size, mat) {
+  return span(k.box(size, a.distanceTo(b), size, mat), a, b);
+}
+// Stand a mesh that is upright and as long as a to b between those points.
+export function span(m, a, b) {
+  m.position.copy(a).add(b).multiplyScalar(0.5);
+  m.quaternion.setFromUnitVectors(UP, b.clone().sub(a).normalize());
+  return m;
+}
+// Several bars as one mesh.
+export function joined(bars, mat) {
+  const m = new THREE.Mesh(mergeGeometries(bars.map((b) => { b.updateMatrix(); return b.geometry.applyMatrix4(b.matrix); })), mat);
+  for (const b of bars) b.geometry.dispose();
+  return m;
+}
+
+// Railing round the edge of a deck, a cylinder of radius `r` and `thick`, with a gap at facet `open`.
+// Sections go missing with the damage, and all of it once ruined.
+export function railing(k, dmg, deck, { r: edge, thick, sides, color: c, open = -1 }) {
+  if (dmg.level > 2) return;
+  const paint = k.painter(), step = (Math.PI * 2) / sides, r = edge - 0.03, high = 0.2, half = r * Math.sin(step / 2);
+  for (let i = 0; i < sides; i++) {
+    if (i === open || dmg.roll(`rail${i}`) < [0, 0.1, 0.4][dmg.level]) continue;
+    paint.in(new THREE.Matrix4().makeRotationY((i + 0.5) * step).setPosition(around((i + 0.5) * step, r * Math.cos(step / 2), thick / 2)));
+    for (const s of [-1, 1]) paint.box(c, s * half - 0.012, s * half + 0.012, 0, high, -0.012, 0.012);
+    for (const y of [high * 0.5, high]) paint.box(c, -half, half, y - 0.01, y + 0.01, -0.01, 0.01);
+  }
+  paint.on(deck, 'railing', false);
+}
+
 // Round tower: a cylinder from -sunk to h. Hollow with a broken rim and a floor of `floorMat` once ruined.
-// Returns the mesh of its wall.
+// Returns the mesh of its wall; once ruined, its userData.rim holds the height left at each corner.
 export function roundTower(g, k, dmg, { rTop, rBottom, h, sides, sunk, mat, floorMat = k.M.stone, id = 'tower' }) {
   const { level } = dmg, H = h + sunk, rAt = (y) => lerp(rBottom, rTop, (y + sunk) / H);
   let wall;
@@ -331,6 +368,7 @@ export function roundTower(g, k, dmg, { rTop, rBottom, h, sides, sunk, mat, floo
     geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
     geo.computeVertexNormals();
     wall = new THREE.Mesh(geo, mat);
+    wall.userData.rim = rim;
     g.add(k.cylinder(rAt(0) - 0.05, rAt(0) - 0.05, 0.1, sides, floorMat, 0, 0.02, 0));
   }
   g.add(wall);

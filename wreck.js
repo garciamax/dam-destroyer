@@ -722,10 +722,14 @@ export function createWreckage({ scene, groundAt, cellAt, D, G, VX, VZ, sound = 
     }
 
     // Tall stacks topple as one piece (with their bands) and snap partway down.
+    // So do ruined round towers (userData.rim) that still stand on the ground.
     for (const m of meshes) {
-      if (used.has(m) || m.geometry.type !== 'CylinderGeometry') continue;
+      const { bb, c } = info.get(m), ruin = m.userData.rim && bb.min.y < groundAt(c.x, c.z);
+      if (used.has(m) || (m.geometry.type !== 'CylinderGeometry' && !ruin)) continue;
       m.matrixWorld.decompose(pos0, quat0, scl0);
-      const P = m.geometry.parameters, H = P.height * scl0.y, r = Math.max(P.radiusBottom, P.radiusTop) * scl0.x;
+      if (ruin) pos0.copy(c);
+      const P = m.geometry.parameters, H = ruin ? bb.max.y - bb.min.y : P.height * scl0.y;
+      const r = ruin ? Math.min(bb.max.x - bb.min.x, bb.max.z - bb.min.z) / 2 : Math.max(P.radiusBottom, P.radiusTop) * scl0.x;
       if (H < 1.8) continue;
       used.add(m);
       const g = new THREE.Group();

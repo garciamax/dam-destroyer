@@ -4,8 +4,8 @@ Procedural buildings, one file each. The same definition feeds the game and the 
 
 | File | What it holds |
 | --- | --- |
-| `house.js`, `chapel.js`, `sawmill.js`, `windmill.js`, `watertower.js`, `hall.js`, `warehouse.js`, `office.js` | The assets: params, presets, `build(params, kit)` |
-| `parts.js` | Walls (with trimmed doors and windows), round towers and rubble that know all destruction levels |
+| `house.js`, `chapel.js`, `sawmill.js`, `windmill.js`, `watertower.js`, `controltower.js`, `hall.js`, `warehouse.js`, `office.js` | The assets: params, presets, `build(params, kit)` |
+| `parts.js` | Walls (with trimmed doors and windows), round towers, railings and rubble that know all destruction levels |
 | `roofs.js` | Gable, flat and fallen roofs, and chimney pots |
 | `extras.js` | Porch, balcony, dormers and canopy, each with its own damage |
 | `params.js` | Param types, validation, random variants |

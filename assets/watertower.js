@@ -1,34 +1,14 @@
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { num, int, bool, color, pick, damageParams } from './params.js';
-import { V, damageOf, roundTower, darker, rubble } from './parts.js';
+import { V, damageOf, roundTower, darker, rubble, around, about, strut, span, joined, railing } from './parts.js';
 
 const UP = V(0, 1, 0), SUNK = 0.5, FOOT = 0.08, DECK = 0.08; // depth of the footings, their height above ground, thickness of the platform
-const around = (a, r, y = 0) => V(Math.sin(a) * r, y, Math.cos(a) * r); // a = 90 degrees is the front, +x
 
-// `turn` around a point instead of the origin.
-const about = (at, turn) => new THREE.Matrix4().makeTranslation(at.x, at.y, at.z).multiply(turn).multiply(new THREE.Matrix4().makeTranslation(-at.x, -at.y, -at.z));
-
-// A straight bar from a to b.
-function strut(k, a, b, size, mat) {
-  return span(k.box(size, a.distanceTo(b), size, mat), a, b);
-}
 // A post: a steel tube, or square timber with four sides. A cylinder either way, so that wreck.js topples it.
 function post(k, a, b, size, mat, sides) {
   const r = sides === 4 ? size * Math.SQRT1_2 : size / 2, m = k.cylinder(r, r, a.distanceTo(b), sides, mat);
   if (sides === 4) m.geometry.rotateY(Math.PI / 4);
   return span(m, a, b);
-}
-function span(m, a, b) {
-  m.position.copy(a).add(b).multiplyScalar(0.5);
-  m.quaternion.setFromUnitVectors(UP, b.clone().sub(a).normalize());
-  return m;
-}
-// Several bars as one mesh.
-function joined(bars, mat) {
-  const m = new THREE.Mesh(mergeGeometries(bars.map((b) => { b.updateMatrix(); return b.geometry.applyMatrix4(b.matrix); })), mat);
-  for (const b of bars) b.geometry.dispose();
-  return m;
 }
 
 // A round tank on splayed, cross-braced legs, with a walkway, a ladder at the front and a pipe down the middle.
@@ -132,16 +112,7 @@ export default {
     if (level < 4) {
       const deck = k.cylinder(deckR, deckR, DECK, p.sides, steel ? frame : k.M.wood, 0, -DECK / 2, 0);
       head.add(deck);
-      if (p.walkway >= 0.1 && level < 3) { // railing, open at the ladder
-        const paint = k.painter(), c = frame.color, r = deckR - 0.03, high = 0.2, half = r * Math.sin(step / 2);
-        for (let i = 0; i < p.sides; i++) {
-          if ((p.ladder && i === front) || dmg.roll(`rail${i}`) < [0, 0.1, 0.4][level]) continue;
-          paint.in(new THREE.Matrix4().makeRotationY((i + 0.5) * step).setPosition(around((i + 0.5) * step, r * Math.cos(step / 2), DECK / 2)));
-          for (const s of [-1, 1]) paint.box(c, s * half - 0.012, s * half + 0.012, 0, high, -0.012, 0.012);
-          for (const y of [high * 0.5, high]) paint.box(c, -half, half, y - 0.01, y + 0.01, -0.01, 0.01);
-        }
-        paint.on(deck, 'railing', false);
-      }
+      if (p.walkway >= 0.1) railing(k, dmg, deck, { r: deckR, thick: DECK, sides: p.sides, color: frame.color, open: p.ladder ? front : -1 });
     }
 
     if (p.ladder && level < 3) {
