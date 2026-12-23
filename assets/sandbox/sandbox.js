@@ -7,7 +7,7 @@ import { MAP_LIST } from '../../maps.js';
 import { createScene, GROUNDS } from './scene.js';
 
 // ---------------------------------------------------------------------------
-// One page to look at, tune and flood any asset. People use the panel; agents use
+// One page to look at, tune, flood and wreck any asset. People use the panel; agents use
 // the URL (?asset=house&damage=3&ui=0) and window.sandbox (see assets/README.md).
 // The controls come from the asset's param schema, so new assets need no work here.
 // ---------------------------------------------------------------------------
@@ -48,7 +48,7 @@ function wire() {
 }
 
 function rebuild() {
-  endFlood();
+  endRun();
   const old = obj, oldKit = kit;
   kit = createKit(); // fresh materials each time, so dragging a colour doesn't pile them up
   obj = createAsset(asset.id, params, kit);
@@ -87,18 +87,28 @@ function showInfo() {
   $('info').textContent = `${s.width} × ${s.depth} m, ${s.height} m high · ${s.meshes} meshes · ${s.triangles} triangles`;
 }
 
-// --- flood: the game's own wreckage system in a uniform current along +z -----
-const CELL = 0.5; // metres per cell of the flood's grid
-let flood = null;
-function endFlood() {
-  if (!flood) return;
-  scene.remove(flood.world);
-  flood.world.traverse((m) => { if (m.isMesh) m.geometry.dispose(); });
-  flood = null;
+// --- wrecking: the game's own wreckage system, in a uniform current along +z or on dry ground -----
+const CELL = 0.5; // metres per cell of the water's grid
+const DESTROY_TIME = 12; // seconds from intact to collapse without water
+let run = null; // the flood or dry destruction going on; its remains stay until the next rebuild
+function endRun() {
+  if (!run) return;
+  scene.remove(run.world);
+  run.world.traverse((m) => { if (m.isMesh) m.geometry.dispose(); });
+  run = null;
   water.visible = false;
+  showRun();
 }
-function startFlood(depth, speed) {
+function showRun() { $('destroy').textContent = run?.dry ? 'Rebuild' : 'Destroy gradually'; }
+function startFlood(depth, speed) { startRun({ depth, speed }); }
+function startDestroy(seconds = DESTROY_TIME) {
+  if (!(seconds > 0)) throw new Error(`Seconds has to be above 0, got ${seconds}`);
+  if (params.damage === DAMAGE_LEVELS.length - 1) update({ damage: 0 }); // nothing left to destroy: start over
+  startRun({ strain: 1 / seconds });
+}
+function startRun({ depth = 0, speed = 0, strain = 0 }) {
   rebuild();
+  showLevel(params.damage);
   const size = Math.min(64, stage.size), N = size / CELL; // wreckage that floats out of this square is gone
   const world = new THREE.Group(), D = new Float32Array(N * N), G = new Float32Array(N * N), VX = new Float32Array(N * N), VZ = new Float32Array(N * N);
   for (let c = 0; c < N * N; c++) G[c] = stage.groundAt(((c % N) + 0.5) * CELL - size / 2, (Math.floor(c / N) + 0.5) * CELL - size / 2);
@@ -108,25 +118,28 @@ function startFlood(depth, speed) {
   const cellAt = (x, z) => { const i = Math.floor((x + size / 2) / CELL), j = Math.floor((z + size / 2) / CELL); return i < 0 || j < 0 || i >= N || j >= N ? -1 : j * N + i; };
   const wreck = createWreckage({ scene: world, groundAt: stage.groundAt, cellAt, D, G, VX, VZ });
   const { kind, colors, density, shatter } = obj.userData.flood;
-  const thing = { kind, x: 0, z: 0, obj, alive: params.damage < 4, colors: colors.map((c) => new THREE.Color(c)), density, shatter };
+  const thing = { kind, x: 0, z: 0, obj, alive: params.damage < 4, colors: colors.map((c) => new THREE.Color(c)), density, shatter, strain };
   thing.rebuild = (level) => { const old = setDamage(obj, level, kit); wire(); showLevel(level); showInfo(); return old; };
   wreck.add(thing, KINDS[kind]);
-  flood = { world, wreck, thing, D, G, VZ, depth, speed, time: 0 };
+  run = { world, wreck, thing, D, G, VZ, depth, speed, dry: strain > 0, time: 0 };
+  showRun();
 }
 
 function advance(dt) {
   for (const [part, s] of spinning) part.rotation[s.axis] += dt * s.speed;
-  if (!flood) return;
-  flood.time += dt;
-  const rise = Math.min(1, flood.time / 1.5);
-  const { D, G, VZ } = flood, level = flood.depth * rise; // water level above the height at the origin
-  for (let c = 0; c < D.length; c++) {
-    D[c] = Math.max(0, level - G[c]);
-    VZ[c] = D[c] > 0 ? flood.speed * rise : 0;
+  if (!run) return;
+  run.time += dt;
+  if (!run.dry) {
+    const rise = Math.min(1, run.time / 1.5);
+    const { D, G, VZ } = run, level = run.depth * rise; // water level above the height at the origin
+    for (let c = 0; c < D.length; c++) {
+      D[c] = Math.max(0, level - G[c]);
+      VZ[c] = D[c] > 0 ? run.speed * rise : 0;
+    }
+    water.visible = true;
+    water.position.y = Math.max(0.01, level);
   }
-  water.visible = true;
-  water.position.y = Math.max(0.01, level);
-  flood.wreck.update(dt);
+  run.wreck.update(dt);
 }
 
 // --- camera and light -------------------------------------------------------
@@ -242,10 +255,11 @@ $('random').onclick = () => update(randomParams(asset, Math.floor(Math.random() 
 $('defaults').onclick = () => replace({});
 $('code').onclick = () => copy($('code'), code());
 $('link').onclick = () => copy($('link'), link());
-$('flood').onclick = () => { showLevel(params.damage); startFlood(+$('depth').value, +$('speed').value); };
+$('destroy').onclick = () => (run?.dry ? refresh() : startDestroy());
+$('flood').onclick = () => startFlood(+$('depth').value, +$('speed').value);
 $('stop').onclick = () => refresh();
 for (const id of ['depth', 'speed']) {
-  const show = () => { $(id + 'v').textContent = (+$(id).value).toFixed(1) + (id === 'depth' ? ' m' : ' m/s'); if (flood) flood[id] = +$(id).value; };
+  const show = () => { $(id + 'v').textContent = (+$(id).value).toFixed(1) + (id === 'depth' ? ' m' : ' m/s'); if (run && !run.dry) run[id] = +$(id).value; };
   $(id).oninput = show; show();
 }
 
@@ -276,8 +290,9 @@ window.sandbox = {
   view: setView, light: setLight,
   ground: (name) => { setGround(name); refresh(); setView(view); },
   flood: ({ depth = 0.8, speed = 1.6 } = {}) => startFlood(depth, speed),
+  destroy: ({ seconds } = {}) => startDestroy(seconds),               // the same without water, bit by bit
   // Run time forward at once, without waiting for frames (hidden tabs don't get any).
-  step: (seconds = 1) => { for (let t = 0; t < seconds; t += 1 / 60) advance(1 / 60); draw(); return flood && { time: +flood.time.toFixed(2), level: flood.thing.level, stress: +flood.thing.stress.toFixed(2), standing: flood.thing.alive, pieces: flood.wreck.pieces }; },
+  step: (seconds = 1) => { for (let t = 0; t < seconds; t += 1 / 60) advance(1 / 60); draw(); return run && { time: +run.time.toFixed(2), level: run.thing.level, stress: +run.thing.stress.toFixed(2), standing: run.thing.alive, pieces: run.wreck.pieces }; },
   rebuild: refresh,
   snapshot: () => { draw(); return renderer.domElement.toDataURL('image/png'); },
   check: (...ids) => checkAssets(ids.length ? ids : undefined),       // [] means all is well

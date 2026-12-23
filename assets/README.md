@@ -99,6 +99,9 @@ Scenery keeps clear of the asset at any size and out of the way of the five view
 shows or hides as the asset grows. The light (`light=village`, `mountains` or `factory`) colours sky and haze too.
 In a flood the water stands `depth` above the height under the asset, so higher ground stays dry.
 
+**Destroy gradually** takes the asset from the chosen level to collapse in up to 12 seconds, without water, through the
+same wreckage code as the game. The button then turns into **Rebuild**. The other controls are in sections that start closed.
+
 In the page, `window.sandbox` offers:
 ```js
 sandbox.list()                          // ids and presets
@@ -108,6 +111,7 @@ sandbox.set({ damage: 2 })              // change some, keep the rest
 sandbox.preset('chalet'); sandbox.randomize(42)
 sandbox.view('front'); sandbox.light('factory'); sandbox.ground('flat')
 sandbox.flood({ depth: 0.8, speed: 1.6 }); sandbox.step(2)  // runs 2 s at once, returns level and stress
+sandbox.destroy({ seconds: 12 }); sandbox.step(13)          // without water; from intact to collapse, 2 s at least
 sandbox.stats(); sandbox.code(); sandbox.link(); sandbox.snapshot()  // snapshot is a PNG data URL
 sandbox.check()                         // tests all assets; [] means all is well
 ```

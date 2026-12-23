@@ -8,6 +8,7 @@ import { ConvexGeometry } from 'three/addons/geometries/ConvexGeometry.js';
 //    time. It leans downstream, shudders, sheds plaster and loose parts (chimneys).
 //    Buildings from assets/ also step through their destruction levels on the way:
 //    cracked, damaged, ruined. Parts that the next level no longer has fall off.
+//    `strain` on a structure is stress per second without any water (the sandbox).
 // 2. Collapse: the structure is taken apart into what it is made of. Solid wall
 //    blocks become four wall panels that topple from their base edge (the upstream
 //    wall caves in first, the others fall outward), roofs and other parts drop as
@@ -527,7 +528,7 @@ export function createWreckage({ scene, groundAt, cellAt, D, G, VX, VZ, sound = 
     for (const o of structures) {
       if (!o.alive) continue;
       const K = o.kindCfg;
-      let rate = 0, fx = 0, fz = 0, instant = false;
+      let rate = o.strain ?? 0, fx = 0, fz = 0, instant = false;
       for (const [sx, sz] of SAMPLES) {
         const c = cellAt(o.x + sx * o.reach, o.z + sz * o.reach);
         if (c < 0) continue;
@@ -556,16 +557,20 @@ export function createWreckage({ scene, groundAt, cellAt, D, G, VX, VZ, sound = 
     }
   }
 
-  // Plaster and stones knocked off the upstream face; loose parts up top come off halfway.
+  // Plaster and stones knocked off the upstream face, or dropping off all sides without water;
+  // loose parts up top come off halfway.
   function shed(o, stage) {
     sound.creak?.(o.stress);
-    const side = v2.set(-o.lean.z, 0, o.lean.x), gy = groundAt(o.x, o.z);
+    const gy = groundAt(o.x, o.z), dry = o.strain > 0;
     for (let n = 0; n < 5; n++) {
+      const face = v4.copy(o.lean).negate(); // the way the face looks that this one comes off
+      if (dry) face.applyAxisAngle(UP, (n * Math.PI) / 2);
+      const side = v2.set(face.z, 0, -face.x), push = dry ? 1 : -1; // water carries them along, else they drop outward
       const p = v3.set(o.x, gy + rnd(0.15, Math.max(0.3, o.height * 0.5)), o.z)
-        .addScaledVector(o.lean, -o.reach * 1.05).addScaledVector(side, rnd(-1, 1) * o.reach);
+        .addScaledVector(face, o.reach * 1.05).addScaledVector(side, rnd(-1, 1) * o.reach);
       const color = col1.copy(o.colors[n % o.colors.length]).multiplyScalar(rnd(0.8, 1.05)).lerp(DUST, 0.15);
       addTile(p, q2.setFromEuler(e1.set(rnd(0, 6), rnd(0, 6), rnd(0, 6))), v1.set(rnd(0.04, 0.09), rnd(0.03, 0.06), rnd(0.04, 0.08)),
-        color, 2, rnd(8, 14), vel.set(o.lean.x * rnd(0.3, 1.2), rnd(0.2, 1), o.lean.z * rnd(0.3, 1.2)));
+        color, 2, rnd(8, 14), vel.set(face.x * push * rnd(0.3, 1.2), rnd(0.2, 1), face.z * push * rnd(0.3, 1.2)));
     }
     if (stage !== 1 || !o.shatter || o.rebuild) return; // advance() drops the parts of rebuildable ones
     o.obj.updateMatrixWorld(true);

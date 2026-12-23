@@ -11,7 +11,10 @@
   #panel { position: fixed; top: 12px; left: 12px; width: 290px; max-height: calc(100% - 24px); box-sizing: border-box; overflow-y: auto;
            background: rgba(20,30,40,.82); border-radius: 10px; padding: 12px 14px; }
   h1 { font-size: 14px; letter-spacing: .08em; margin: 0 0 10px; }
-  h2 { font-size: 13px; margin: 14px 0 6px; }
+  details { border-top: 1px solid rgba(255,255,255,.16); }
+  details[open] { padding-bottom: 12px; }
+  summary { font-size: 13px; font-weight: 700; padding: 9px 2px; cursor: pointer; border-radius: 6px; }
+  summary:hover { background: rgba(255,255,255,.08); }
   button, select, input[type=number] { font: inherit; color: #fff; background: rgba(255,255,255,.16); border: 0; border-radius: 6px; padding: 6px 9px; }
   button { cursor: pointer; }
   button:hover { background: rgba(255,255,255,.28); }
@@ -21,6 +24,8 @@
   .row { display: flex; gap: 6px; flex-wrap: wrap; }
   .row > * { flex: 1 1 auto; }
   #asset { width: 100%; font-weight: 700; }
+  #destroy { width: 100%; margin: 8px 0 12px; background: #a5352a; font-weight: 700; }
+  #destroy:hover { background: #bd4335; }
   #levels button { flex: 1 1 0; padding: 7px 0; font-size: 12px; }
   #levels button.on { background: #f0b43c; color: #222; font-weight: 700; }
   .param { display: grid; grid-template-columns: 96px 1fr 58px; gap: 8px; align-items: center; min-height: 30px; }
@@ -30,7 +35,7 @@
   .param select, .param input[type=color] { grid-column: 2 / 4; }
   .param input[type=checkbox] { justify-self: start; width: 17px; height: 17px; accent-color: #f0b43c; }
   #info { position: fixed; right: 12px; bottom: 12px; max-width: calc(100% - 24px); box-sizing: border-box; background: rgba(20,30,40,.7); border-radius: 8px; padding: 6px 12px; font-size: 13px; }
-  #error { background: #a5352a; border-radius: 6px; padding: 7px 9px; margin-top: 10px; overflow-wrap: anywhere; }
+  #error { background: #a5352a; border-radius: 6px; padding: 7px 9px; margin-bottom: 12px; overflow-wrap: anywhere; }
   body.bare #panel, body.bare #info { display: none; }
   @media (max-width: 640px) { #panel { top: auto; bottom: 0; left: 0; width: 100%; max-height: 48%; border-radius: 12px 12px 0 0; } #info { top: 8px; bottom: auto; right: 8px; } }
 </style>
@@ -45,21 +50,32 @@
 <div id="panel">
   <h1>ASSET SANDBOX</h1>
   <select id="asset" aria-label="Asset"></select>
+  <button id="destroy">Destroy gradually</button>
   <div id="error" role="alert" hidden></div>
-  <h2>Destruction: <span id="levelname"></span></h2>
-  <div id="levels" class="row"></div>
-  <h2>Flood</h2>
-  <div class="param"><label for="depth">Depth</label><input id="depth" type="range" min="0.1" max="2.5" step="0.05" value="0.8"><output id="depthv"></output></div>
-  <div class="param"><label for="speed">Speed</label><input id="speed" type="range" min="0" max="8" step="0.1" value="1.6"><output id="speedv"></output></div>
-  <div class="row"><button id="flood">Flood it</button><button id="stop">Rebuild</button></div>
-  <h2>Shape</h2>
-  <div id="presets" class="row"></div>
-  <div id="params"></div>
-  <div class="row" style="margin-top:8px"><button id="random">Randomize</button><button id="defaults">Defaults</button></div>
-  <h2>View</h2>
-  <div class="row"><select id="light" aria-label="Light of map"></select><select id="ground" aria-label="Ground"></select><select id="view" aria-label="Camera"></select></div>
-  <h2>Use it</h2>
-  <div class="row"><button id="code">Copy game code</button><button id="link">Copy link</button></div>
+  <details>
+    <summary>Destruction: <span id="levelname"></span></summary>
+    <div id="levels" class="row"></div>
+  </details>
+  <details>
+    <summary>Flood</summary>
+    <div class="param"><label for="depth">Depth</label><input id="depth" type="range" min="0.1" max="2.5" step="0.05" value="0.8"><output id="depthv"></output></div>
+    <div class="param"><label for="speed">Speed</label><input id="speed" type="range" min="0" max="8" step="0.1" value="1.6"><output id="speedv"></output></div>
+    <div class="row"><button id="flood">Flood it</button><button id="stop">Rebuild</button></div>
+  </details>
+  <details>
+    <summary>Shape</summary>
+    <div id="presets" class="row"></div>
+    <div id="params"></div>
+    <div class="row" style="margin-top:8px"><button id="random">Randomize</button><button id="defaults">Defaults</button></div>
+  </details>
+  <details>
+    <summary>View</summary>
+    <div class="row"><select id="light" aria-label="Light of map"></select><select id="ground" aria-label="Ground"></select><select id="view" aria-label="Camera"></select></div>
+  </details>
+  <details>
+    <summary>Use it</summary>
+    <div class="row"><button id="code">Copy game code</button><button id="link">Copy link</button></div>
+  </details>
 </div>
 <div id="info"></div>
 <script type="module" src="./sandbox.js"></script>
