@@ -78,6 +78,8 @@ const village = {
       randomHouse(k, x, z, (side > 0 ? Math.PI : 0) + (rand() - 0.5) * 0.3, walls, roofs); // door faces the creek
     }
     k.bridge(12.6, { deck: k.M.wood, post: k.M.darkWood });
+    k.spawn('watertower', {}, vCenter(8) + 8.1, 8, { rot: Math.PI }); // behind the houses, ladder towards them
+    k.spawn('watertower', { tankRadius: 0.65, legHeight: 1.7, tankColor: 0x7d3f2c, roofColor: 0x4a4f57 }, vCenter(5) - 6.2, 5); // first in the way of the water
     const wz = 15, wx = vCenter(wz) - 15.5;
     k.spawn('windmill', {}, wx, wz, { rot: 0.5, kind: null }); // up on the slope, out of reach
     k.trees({
@@ -140,6 +142,8 @@ const mountains = {
     k.spawn('sawmill', {}, mCenter(7) - 3.3, 7); // on the creek, with a turning water wheel
     k.bridge(14, { deck: k.M.stone, post: k.M.stone });
     k.spawn('chapel', {}, mCenter(21) - (mHalfWidth(21) + 0.2), 21); // at the edge of the meadow
+    k.spawn('watertower', { tankColor: 0x87552f, roofColor: 0x3e4650 }, mCenter(17.6) + 7.6, 17.6, { rot: Math.PI });
+    k.spawn('watertower', { tankRadius: 0.9, tankHeight: 1, legHeight: 1.4, legSpread: 0.12, braces: 1, tankColor: 0x7d3f2c, roofColor: 0x4a4f57 }, mCenter(10.3) - 5.4, 10.3); // squat one by the sawmill
     k.rocks({ count: 60, color: 0xa3a19c, maxSlope: 1.1, ok: (x, z, h) => h < 15 && (z > 2.5 || h > 11.5) });
     k.trees({
       count: 230,
@@ -241,6 +245,9 @@ const factory = {
     // Empty steel tanks tear off their footings in one piece and float.
     for (const [x, z] of [[6.2, 6.8], [8.6, 6.8], [7.4, 9.1]]) k.place(makeTank(k, 1.0, 1.9), x, z, { kind: 'building', colors: [0xd8dde0], shatter: false, density: 0.35 });
     k.spawn('warehouse', {}, 9.6, 12.9, { rot: -Math.PI / 2 });
+    const steel = { tank: 'steel', tankColor: 0xd8dde0, roofColor: 0x2f6fa8, frameColor: 0x6b747b };
+    k.spawn('watertower', steel, 5, 11); // between the road and the tanks
+    k.spawn('watertower', { ...steel, tankRadius: 0.95, tankHeight: 1.3, legs: 6, legHeight: 3.2, sides: 20 }, -10.4, 18.6, { rot: 0.3 }); // tall one behind the office
     // Shipping containers, some stacked: they float off first.
     const cColors = [0xc0392b, 0x2e86c1, 0x27ae60, 0xd68910, 0x7d3c98, 0x566573];
     const cMats = cColors.map((c) => k.mat(c, { roughness: 0.7 }));

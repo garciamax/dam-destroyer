@@ -3,12 +3,13 @@ import house from './house.js';
 import chapel from './chapel.js';
 import sawmill from './sawmill.js';
 import windmill from './windmill.js';
+import watertower from './watertower.js';
 import hall from './hall.js';
 import warehouse from './warehouse.js';
 import office from './office.js';
 
 // The registry. To add an asset: write its file, import it and list it here (see README.md).
-export const ASSET_LIST = [house, chapel, sawmill, windmill, hall, warehouse, office];
+export const ASSET_LIST = [house, chapel, sawmill, windmill, watertower, hall, warehouse, office];
 export const ASSETS = Object.fromEntries(ASSET_LIST.map((a) => [a.id, a]));
 
 export function getAsset(id) {

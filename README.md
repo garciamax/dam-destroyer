@@ -7,9 +7,9 @@ burst through, erode the breach and flood the cozy village downstream.
 
 ## Maps
 Pick a map with the switcher at the top of the HUD (or press **M** to cycle, or open `?map=village|mountains|factory`).
-- **Forest Village**: a wooded valley with a creek, cottages, a footbridge and a windmill.
-- **Mountains**: a narrow alpine gorge with snowy peaks, a steep fast river, chalets, a sawmill with a water wheel and a chapel.
-- **Factory**: a tougher concrete dam above an industrial yard with a straight canal, a sawtooth-roof hall, smokestacks, tanks and stacked shipping containers.
+- **Forest Village**: a wooded valley with a creek, cottages, a footbridge, water towers and a windmill.
+- **Mountains**: a narrow alpine gorge with snowy peaks, a steep fast river, chalets, a sawmill with a water wheel, water towers and a chapel.
+- **Factory**: a tougher concrete dam above an industrial yard with a straight canal, a sawtooth-roof hall, smokestacks, tanks, water towers and stacked shipping containers.
 
 Map definitions (terrain, colours, lighting, dam material and scenery) live in `maps.js`.
 

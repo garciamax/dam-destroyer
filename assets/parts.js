@@ -311,10 +311,12 @@ export function beam(k, a, b, size = 0.07) {
   return m;
 }
 
-// Round tower: a cylinder from -sunk to h. Hollow with a broken rim once ruined.
-export function roundTower(g, k, dmg, { rTop, rBottom, h, sides, sunk, mat, id = 'tower' }) {
+// Round tower: a cylinder from -sunk to h. Hollow with a broken rim and a floor of `floorMat` once ruined.
+// Returns the mesh of its wall.
+export function roundTower(g, k, dmg, { rTop, rBottom, h, sides, sunk, mat, floorMat = k.M.stone, id = 'tower' }) {
   const { level } = dmg, H = h + sunk, rAt = (y) => lerp(rBottom, rTop, (y + sunk) / H);
-  if (level < 3) g.add(k.cylinder(rTop, rBottom, H, sides, mat, 0, (h - sunk) / 2, 0));
+  let wall;
+  if (level < 3) wall = k.cylinder(rTop, rBottom, H, sides, mat, 0, (h - sunk) / 2, 0);
   else {
     const pos = [], rim = Array.from({ length: sides }, (_, i) => (level === 4 ? 0.12 + 0.35 * dmg.roll(`${id}:rim${i}`) : h * (0.35 + 0.5 * dmg.roll(`${id}:rim${i}`))));
     const at = (i, y, inset) => { const a = (i / sides) * Math.PI * 2, r = rAt(y) - inset; return [Math.sin(a) * r, y, Math.cos(a) * r]; };
@@ -328,9 +330,10 @@ export function roundTower(g, k, dmg, { rTop, rBottom, h, sides, sunk, mat, id =
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
     geo.computeVertexNormals();
-    g.add(new THREE.Mesh(geo, mat));
-    g.add(k.cylinder(rAt(0) - 0.05, rAt(0) - 0.05, 0.1, sides, k.M.stone, 0, 0.02, 0)); // floor
+    wall = new THREE.Mesh(geo, mat);
+    g.add(k.cylinder(rAt(0) - 0.05, rAt(0) - 0.05, 0.1, sides, floorMat, 0, 0.02, 0));
   }
+  g.add(wall);
   if (level === 1 || level === 2) {
     const marks = { dark: decals(g, decalMat(k, k.M.hole.color)), bare: decals(g, decalMat(k, darker(mat, 0.55))) };
     for (let i = 0; i < sides; i++) { // one flat facet at a time
@@ -343,11 +346,13 @@ export function roundTower(g, k, dmg, { rTop, rBottom, h, sides, sunk, mat, id =
     }
     marks.dark.done(); marks.bare.done();
   }
+  return wall;
 }
 
 // Loose rubble in and around a footprint of w x d: bits along the walls at first, a heap in the end.
 // A second footprint needs its own `id`; `clip(x, z)` drops bits that would fall inside a neighbour.
-export function rubble(g, k, dmg, { w, d, mats, timber = false, x = 0, z = 0, id = '', clip }) {
+// `floor` is the height the bits inside lie on.
+export function rubble(g, k, dmg, { w, d, mats, timber = false, x = 0, z = 0, id = '', clip, floor = FLOOR }) {
   const { level } = dmg;
   if (!level) return;
   const count = Math.min(150, Math.round((w * d + 1) * [0, 2, 5, 9, 17][level])), heap = [0, 0, 0.03, 0.12, Math.min(0.5, 0.2 + w * d * 0.03)][level];
@@ -366,7 +371,7 @@ export function rubble(g, k, dmg, { w, d, mats, timber = false, x = 0, z = 0, id
     if (clip?.(px, pz)) continue;
     roughen(geo, wood ? 0.012 : 0.03 * big, r);
     geo.rotateX((r() - 0.5) * (wood ? 0.7 : 1.2)).rotateY(r() * 6.28);
-    geo.translate(x + px, (inside ? FLOOR : 0) + 0.02 + hump * heap * (0.35 + 0.65 * r()) * (inside ? 1 : 0), z + pz);
+    geo.translate(x + px, (inside ? floor : 0) + 0.02 + hump * heap * (0.35 + 0.65 * r()) * (inside ? 1 : 0), z + pz);
     groups[wood ? mats.length : Math.floor(r() * mats.length)].push(geo);
   }
   [...mats, k.M.darkWood].forEach((m, i) => {
