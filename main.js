@@ -544,7 +544,7 @@ const kit = {
     }
     g.position.set(x, y, z);
     scene.add(withShadows(g));
-    village.push({ kind: 'bridge', x, z, obj: g, alive: true, colors: [deck.color.clone()] });
+    village.push({ kind: 'bridge', x, z, obj: g, alive: true, colors: [deck.color.clone()], base: y - 0.2 }); // the creek runs under it
   },
   // Smoke from a point in obj's local space, while `owner` is still standing.
   smoke(owner, obj, local, size = 1) {

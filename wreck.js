@@ -513,6 +513,7 @@ export function createWreckage({ scene, groundAt, cellAt, D, G, VX, VZ, sound = 
     o.shed = 0; o.level = o.obj.userData.asset?.params.damage ?? 0;
     o.stress = o.level && o.level < RUIN ? LEVEL_AT[o.level - 1] : 0; // placed already damaged: less left to break
     while (o.shed < 3 && o.stress > SHED_AT[o.shed]) o.shed++;
+    o.base ??= -Infinity; // water below this height passes under it (bridges)
     o.basePos = o.obj.position.clone(); o.baseQuat = o.obj.quaternion.clone();
     const bb = new THREE.Box3().setFromObject(o.obj);
     o.height = bb.max.y - o.basePos.y;
@@ -530,7 +531,7 @@ export function createWreckage({ scene, groundAt, cellAt, D, G, VX, VZ, sound = 
       for (const [sx, sz] of SAMPLES) {
         const c = cellAt(o.x + sx * o.reach, o.z + sz * o.reach);
         if (c < 0) continue;
-        const d = D[c];
+        const d = Math.min(D[c], G[c] + D[c] - o.base);
         if (d < 0.03) continue;
         fx += VX[c] * d; fz += VZ[c] * d;
         if (d < K.depth * 0.5) continue;
